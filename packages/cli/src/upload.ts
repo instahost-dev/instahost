@@ -64,6 +64,7 @@ export interface CreateResponse {
   delete_token: string;
   access_token?: string;
   access_url?: string;
+  claim_url?: string;
   upload: PresignedUpload | GatewayUpload;
 }
 

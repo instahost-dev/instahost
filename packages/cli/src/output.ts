@@ -3,7 +3,7 @@
 // --verbose. Human mode: the result on stdout; skipped files, warnings, errors and progress (only
 // when stderr is a TTY) on stderr. No colour is used, so NO_COLOR needs no handling.
 import type { CliError } from "./errors.ts";
-import { redact, redactCredentials, redactUploadCredential } from "./redact.ts";
+import { redact, redactCredentials, redactUploadAndClaimTokens } from "./redact.ts";
 import type { Skipped } from "./walk.ts";
 
 export interface Warning {
@@ -22,6 +22,7 @@ export interface PublishedDocument {
   delete_token: string;
   access_token: string | null;
   access_url: string | null;
+  claim_url?: string;
   file_count: number;
   total_bytes: number;
   skipped: Skipped[];
@@ -65,7 +66,7 @@ export interface Streams {
 export function redactValue(value: unknown): unknown {
   if (typeof value === "string") return redact(value);
   if (Array.isArray(value)) return value.map(redactValue);
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [redactUploadCredential(k), redactValue(v)]));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [redactUploadAndClaimTokens(k), redactValue(v)]));
   return value;
 }
 
@@ -78,17 +79,17 @@ export function errorDocument(err: CliError): ErrorDocument {
   if (err.artifact) {
     const a = err.artifact;
     details = { ...details, artifact: {
-      id: redactUploadCredential(a.id),
-      url: redactUploadCredential(a.url),
-      delete_token: redactUploadCredential(a.delete_token),
-      access_url: a.access_url === null ? null : redactUploadCredential(a.access_url),
+      id: redactUploadAndClaimTokens(a.id),
+      url: redactUploadAndClaimTokens(a.url),
+      delete_token: redactUploadAndClaimTokens(a.delete_token),
+      access_url: a.access_url === null ? null : redactUploadAndClaimTokens(a.access_url),
     } };
   }
   const fix = redactCredentials(err.fix) + (err.artifact ? ` ${ARTIFACT_FIX}` : "");
   return {
     ok: false,
     error: {
-      code: redactUploadCredential(err.code),
+      code: redactUploadAndClaimTokens(err.code),
       message: redact(err.message),
       ...(details ? { details } : {}),
       fix,
@@ -140,6 +141,7 @@ export function printHuman(streams: Streams, doc: ResultDocument): void {
   if ("delete_token" in doc) {
     const lines = [`URL      ${t(doc.url)}`];
     if (doc.access_url) lines.push(`Access   ${t(doc.access_url)}`);
+    if (doc.claim_url) lines.push(`Claim (private)  ${t(doc.claim_url)}`);
     lines.push(`Expires  ${doc.expires_at ?? "never"}`, `Delete   ${DELETE_COMMAND} ${doc.id} --token ${t(doc.delete_token)}`);
     streams.stdout(`${lines.join("\n")}\n`);
     return;
@@ -161,7 +163,7 @@ export function printHumanError(streams: Streams, err: CliError): void {
   if (err.docs) lines.push(`  docs: ${terminalSafe(redactCredentials(err.docs))}`);
   if (err.artifact) {
     const a = err.artifact;
-    lines.push(`instahost: the artifact may exist (${t(a.url)}); delete it with: ${DELETE_COMMAND} ${t(a.id)} --token ${terminalSafe(redactUploadCredential(a.delete_token))}`);
+    lines.push(`instahost: the artifact may exist (${t(a.url)}); delete it with: ${DELETE_COMMAND} ${t(a.id)} --token ${terminalSafe(redactUploadAndClaimTokens(a.delete_token))}`);
   }
   streams.stderr(`${lines.join("\n")}\n`);
 }

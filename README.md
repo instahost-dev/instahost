@@ -17,7 +17,9 @@ npx -y @instahost/cli share hello.txt --ttl 1h --json
 npx -y @instahost/cli publish hello-site --ttl 1h --json
 ```
 
-Each command prints one JSON document. Open its `url`, or read `error.fix` if the command failed. Keep the `delete_token` to remove the artifact before it expires:
+Each command prints one JSON document. Open its `url`, or use `access_url` to open a private file. If the command fails, read `error.fix`.
+
+After a successful anonymous upload, the service may also return a one-time `claim_url`. The terminal labels it **Claim (private)**. Give that link only to the publisher in private. To add the upload to your account, open the full link, sign in and select **Claim artifact** in the same tab. Keep the `delete_token` for cleanup:
 
 ```sh
 npx -y @instahost/cli delete <id> --token <delete_token> --json
@@ -50,7 +52,9 @@ The skill is [`skills/instahost/SKILL.md`](skills/instahost/SKILL.md); on older 
 - **Public**: anyone with the URL can open it, and it may be indexed.
 - **Private** (files only): only the returned `access_url` opens it.
 
-Links expire after 24 hours by default and after at most 7 days without an API key. Never share credentials or private data: the CLI refuses common credential file names and skips dotfiles when publishing, but it checks names, not contents. Publish a build output directory, never a repository root or home directory. Current limits are at [instahost.dev/v1/limits](https://instahost.dev/v1/limits).
+Links expire after 24 hours by default and after at most 7 days without an API key. Create a self-serve account key in the console for uploads lasting up to 30 days. `--ttl never` requires an operator key and enabled persistence. [InstaHost Console](https://console.instahost.dev/)
+
+Never share credentials or private data: the CLI refuses common credential file names and skips dotfiles when publishing, but it checks names, not contents. Publish a build output directory, never a repository root or home directory. Current limits are at [instahost.dev/v1/limits](https://instahost.dev/v1/limits).
 
 ## Repository layout
 

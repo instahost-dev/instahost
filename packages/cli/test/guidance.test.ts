@@ -50,11 +50,15 @@ const PASS_KEY = "pass an API key with `--api-key` or `INSTAHOST_API_KEY`";
 const ROWS: Row[] = [
   {
     row: "1", rule: "persistent_requires_api_key", command: "share", args: [...share, "--ttl", "never"], status: 403, code: "persistent_requires_api_key", exit: 4,
-    fix: `Remove \`--ttl never\` to use the default lifetime, or keep it and ${PASS_KEY}.`,
+    fix: "Remove `--ttl never` to use the default lifetime, or pass an operator key with `--api-key` or `INSTAHOST_API_KEY`.",
   },
   {
     row: "2 (with a key)", rule: "persistence_disabled", command: "share", args: [...share, "--ttl", "never", "--api-key", API_KEY], status: 403, code: "forbidden", exit: 4,
     fix: "Remove `--ttl never` or replace it with a duration, because persistent artifacts are switched off; /v1/limits gives the longest lifetime.",
+  },
+  {
+    row: "2 (account key)", rule: "persistence_disabled", command: "share", args: [...share, "--ttl", "never", "--api-key", API_KEY], status: 403, code: "forbidden", details: { reason: "persistence_disabled" }, exit: 4,
+    fix: "Use a duration of up to 30 days with an account key, for example `--ttl 30d`.",
   },
   {
     row: "2 (anonymous)", rule: "persistence_disabled", command: "publish", args: [...publish, "--ttl", "never"], status: 403, code: "persistent_requires_api_key", exit: 4,

@@ -6,6 +6,7 @@ import { sep } from "node:path";
 import { inputError } from "../errors.ts";
 import { sensitiveRule } from "../vendor/paths.ts";
 import type { PublishPreviewDocument, PublishedDocument, Warning } from "../output.ts";
+import { redactUploadAndClaimTokens } from "../redact.ts";
 import { type Lifetime, lifetimeFields } from "../ttl.ts";
 import { afterCreate, createArtifact, uploadAndComplete } from "../upload.ts";
 import { type RootAbsoluteReference, findRootAbsoluteReferences, walkSite } from "../walk.ts";
@@ -41,16 +42,17 @@ async function prepareSite(options: SiteOptions) {
   if (!walked.files.some((f) => f.path === "index.html")) {
     throw inputError("missing_index", `${display} has no index.html at its root; a site needs one.`, { path: display });
   }
-  return { ...walked, rootAbsolute: await findRootAbsoluteReferences(walked.files) };
+  const skipped = walked.skipped.map((entry) => ({ ...entry, path: redactUploadAndClaimTokens(entry.path) }));
+  return { ...walked, skipped, rootAbsolute: await findRootAbsoluteReferences(walked.files) };
 }
 
 function siteWarnings(rootAbsolute: RootAbsoluteReference[], pathname?: string): Warning[] {
   if (!rootAbsolute.length || pathname === "/") return [];
-  const impact = pathname ? `break under ${pathname}` : "can break when a site is served under a path";
+  const impact = pathname ? `break under ${redactUploadAndClaimTokens(pathname)}` : "can break when a site is served under a path";
   return [{
     code: "root_absolute_reference",
     message: `${rootAbsolute.length} file(s) use root-absolute URLs ("/app.js")${rootAbsolute.some((ref) => ref.base) ? " or <base href=\"/\">" : ""}, which ${impact}; use relative URLs (for example Vite base: "./")`,
-    paths: rootAbsolute.slice(0, MAX_WARNING_PATHS).map((ref) => ref.path),
+    paths: rootAbsolute.slice(0, MAX_WARNING_PATHS).map((ref) => redactUploadAndClaimTokens(ref.path)),
   }];
 }
 
@@ -60,7 +62,7 @@ export async function previewPublish(options: SiteOptions): Promise<PublishPrevi
     ok: true,
     dry_run: true,
     type: "site",
-    files: walked.files.map(({ path, size }) => ({ path, size })),
+    files: walked.files.map(({ path, size }) => ({ path: redactUploadAndClaimTokens(path), size })),
     file_count: walked.files.length,
     total_bytes: walked.totalBytes,
     skipped: walked.skipped,
@@ -98,6 +100,7 @@ export async function publish(ctx: CommandContext, options: PublishOptions): Pro
     delete_token: created.delete_token,
     access_token: null,
     access_url: null,
+    ...(typeof created.claim_url === "string" && created.claim_url ? { claim_url: created.claim_url } : {}),
     file_count: artifact.file_count,
     total_bytes: artifact.total_bytes,
     skipped: walked.skipped,

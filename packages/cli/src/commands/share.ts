@@ -80,6 +80,7 @@ export async function share(ctx: CommandContext, options: ShareOptions): Promise
     delete_token: created.delete_token,
     access_token: created.access_token ?? null,
     access_url: created.access_url ?? null,
+    ...(typeof created.claim_url === "string" && created.claim_url ? { claim_url: created.claim_url } : {}),
     file_count: artifact.file_count,
     total_bytes: artifact.total_bytes,
     skipped: [],
