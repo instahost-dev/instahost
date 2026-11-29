@@ -14,7 +14,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 const tarball = process.argv[2] ? resolve(process.argv[2]) : "";
 if (!tarball || !existsSync(tarball)) throw new Error("usage: node scripts/smoke-installed.mjs <tarball>");
 const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
-/** @type {{ startFake: (options?: object) => Promise<{ apiUrl: string, objects: Map<string, Buffer>, artifacts: Map<string, unknown>, requests: unknown[], stop: () => Promise<void> }> }} */
+/** @type {typeof import("../test/fake-server.ts")} */
 const { startFake } = await import(new URL("../build/test/fake-server.js", import.meta.url).href);
 
 const nodeBin = dirname(process.execPath);
