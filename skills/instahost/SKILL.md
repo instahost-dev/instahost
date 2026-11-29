@@ -55,11 +55,14 @@ Success (share and publish):
 | `expires_at` | When the link stops working (ISO 8601), or `null` for a persistent artifact. |
 | `delete_token` | `ihd_...`, shown once. The only way to delete the artifact without an API key. Keep it, and do not post it anywhere public. |
 | `access_token`, `access_url` | Set for private files only; `access_url` opens the file. Otherwise `null`. |
+| `claim_url` | Optional one-time link for the publisher to add an anonymous upload to their account. Keyed uploads and older servers omit it. |
 | `file_count`, `total_bytes` | What was uploaded. |
 | `skipped` | Files `publish` left out, as `{path, reason}`. |
 | `warnings` | Problems worth telling the user about, as `{code, message, paths}`. |
 
 Failure: `{"ok": false, "error": {"code": "...", "message": "...", "fix": "...", "docs": "...", "exit_code": 4}}`.
+
+Capture the JSON privately so raw command output stays out of shared transcripts and logs. Give the publisher the complete `claim_url`, including its fragment, in a private reply alongside their delete command. If the conversation is shared, use a private handoff such as a user-only file outside the published directory. Tell the publisher to open the link before expiry, sign in and select **Claim artifact** in the same browser tab. Leave that confirmation to the publisher.
 
 ### Handle a failure
 
@@ -67,7 +70,7 @@ Follow `error.fix` and look up any values it names in `error.details`. When `err
 
 ## Lifetimes and access
 
-- `--ttl` takes a number with `s`, `m`, `h` or `d` (for example `30m` or `2h`), or plain seconds. `--ttl never` needs an API key.
+- `--ttl` takes a number with `s`, `m`, `h` or `d` (for example `30m` or `2h`), or plain seconds. Anonymous uploads last up to 7 days. Self-serve account keys allow up to 30 days. `--ttl never` requires an operator key and enabled persistence.
 - `--access unlisted` (the default): anyone with the URL can open it; search engines are asked not to index it.
 - `--access public`: anyone with the URL can open it, and search engines may index it.
 - `--access private` (share only): the file opens only through `access_url`. Sites cannot be private.
@@ -108,10 +111,10 @@ INSTAHOST_DELETE_TOKEN=<delete_token> npx -y @instahost/cli delete <id or URL> -
 
 ## Cautions
 
-- Anyone who has an unlisted or public URL can open it. Treat every link as public.
+- Anyone who has an unlisted or public content URL can open it.
 - Never upload credentials, keys, `.env` files or other private data unless the user explicitly asked for that file to be shared. The CLI refuses common credential names and skips dotfiles when publishing, but it checks names only, not contents.
-- Give the user the `url` (or `access_url` for a private file) and the expiry. Give the delete token or delete command only in a private reply to the user, never in a pull request, issue, commit, chat channel or anything else others can read; when posting a link publicly, post only the `url` and the expiry.
+- Give the user the `url` and expiry. For a private file, give the `access_url` privately to the intended recipient. A public post, issue or PR may contain the public or unlisted content URL and its expiry. Keep claim links and delete commands out of public material, including the uploaded files themselves.
 - Check https://instahost.dev/v1/limits for current lifetimes, file and site size limits, file counts and quotas.
-- An API key (`INSTAHOST_API_KEY`, `ihk_...`) allows longer lifetimes and higher limits. Use one only if the user provides it.
+- Users can create an account key in the console and supply it through `INSTAHOST_API_KEY`. Use a key only if the user provides it. [InstaHost Console](https://console.instahost.dev/)
 
 Docs: https://instahost.dev/docs/

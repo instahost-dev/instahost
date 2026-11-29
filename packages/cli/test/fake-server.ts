@@ -26,6 +26,7 @@ export interface FakeArtifact {
   type: "file" | "site";
   access: string;
   deleteToken: string;
+  claimToken: string | null;
   ownerKey: string | null;
   status: "pending" | "published" | "failed" | "deleted";
   files: FakeFile[];
@@ -51,6 +52,8 @@ export interface FakeOptions {
   /** Upload URL base (defaults to the fake S3 server). */
   uploadBase?: string;
   apiKeys?: string[];
+  /** Older servers omit the anonymous claim link. */
+  claimLinks?: boolean;
   gateway?: {
     force?: boolean;
     ttlSeconds?: number;
@@ -238,6 +241,7 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
         type: input.type,
         access: input.access ?? "unlisted",
         deleteToken: token("ihd"),
+        claimToken: auth === null && options.claimLinks !== false ? token("ihc") : null,
         ownerKey: auth,
         status: "pending",
         files: input.files.map((f) => ({ ...f, issued: 0 })),
@@ -251,6 +255,7 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
         artifact: view(a),
         delete_token: a.deleteToken,
       };
+      if (a.claimToken) out.claim_url = `https://console.example.test/claim/${a.id}#${a.claimToken}`;
       if (gateway) {
         out.upload = {
           protocol: "gateway-v1",

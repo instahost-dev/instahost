@@ -1,21 +1,21 @@
 // Masks credentials and signatures in diagnostics. Applied to every line
 // written to stderr and to error messages; the result document itself carries the tokens the user
-// asked for (delete token, access token and URL) and is not masked.
+// asked for (including the private claim link) and is not masked.
 
-const TOKEN = /\bih([daku])_[A-Za-z0-9_-]+/g;
-const UPLOAD_TOKEN = /ihu_[A-Za-z0-9_-]{43}/g;
+const TOKEN = /\bih([dakuc])_[A-Za-z0-9_-]+/g;
+const UPLOAD_OR_CLAIM_TOKEN = /ih([uc])_[A-Za-z0-9_-]{43}/g;
 const SIGNED_PARAM = /\b(X-Amz-(?:Signature|Credential|Security-Token))=[^&\s"']+/gi;
 const TOKEN_PARAM = /([?&]token=)[^&\s"']+/gi;
 const BEARER = /\b(Bearer\s+)[^\s"']+/gi;
 
-/** Upload credentials are never printed, including in artifact recovery details. */
-export function redactUploadCredential(text: string): string {
-  return text.replace(UPLOAD_TOKEN, "ihu_***");
+/** Recovery may expose delete and access tokens. Upload and claim credentials are private to other flows. */
+export function redactUploadAndClaimTokens(text: string): string {
+  return text.replace(UPLOAD_OR_CLAIM_TOKEN, "ih$1_***");
 }
 
 /** Masks credentials without swallowing placeholders in guidance such as `Bearer <token>`. */
 export function redactCredentials(text: string): string {
-  return redactUploadCredential(text)
+  return redactUploadAndClaimTokens(text)
     .replace(TOKEN, (_m, kind: string) => `ih${kind}_***`)
     .replace(SIGNED_PARAM, "$1=***")
     .replace(TOKEN_PARAM, "$1***");

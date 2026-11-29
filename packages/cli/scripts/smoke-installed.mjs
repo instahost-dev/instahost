@@ -91,6 +91,7 @@ try {
   await writeFile(join(project, "report.bin"), report);
   const share = await exec(bin, ["share", "report.bin", "--ttl", "1h", "--json", "--api-url", fake.apiUrl], { cwd: project });
   const shared = single(share.stdout);
+  check("share includes the anonymous claim link", typeof shared?.claim_url === "string" && shared.claim_url.endsWith(`#${fake.artifacts.get(shared.id)?.claimToken}`));
   check("share a 6 MiB file (--json): exit 0, one document, empty stderr", share.code === 0 && share.stderr === "" && shared?.ok === true && shared.type === "file" && shared.total_bytes === report.length, JSON.stringify(share));
   check("the fake storage received the exact bytes", [...fake.objects.values()].some((b) => md5(b) === md5(report)));
 
@@ -106,6 +107,7 @@ try {
   check("publish --dry-run: exit 0, one preview document, no requests", preview.code === 0 && preview.stderr === "" && plan?.ok === true && plan.dry_run === true && plan.file_count === 3 && fake.requests.length === beforePreview, JSON.stringify(preview));
   const publish = await exec(bin, ["publish", "site", "--ttl", "1h", "--json", "--api-url", fake.apiUrl], { cwd: project });
   const published = single(publish.stdout);
+  check("publish includes the anonymous claim link", typeof published?.claim_url === "string" && published.claim_url.endsWith(`#${fake.artifacts.get(published.id)?.claimToken}`));
   check("publish a site with a 3 MiB asset (--json): exit 0, one document, empty stderr", publish.code === 0 && publish.stderr === "" && published?.ok === true && published.type === "site" && published.file_count === 3, JSON.stringify(publish));
   check("the fake storage received the site's asset", [...fake.objects.values()].some((b) => md5(b) === md5(blob)));
 
@@ -123,7 +125,7 @@ try {
   const refused = await exec(bin, ["share", "report.bin", "--ttl", "never", "--json", "--api-url", fake.apiUrl], { cwd: project });
   const error = single(refused.stdout)?.error;
   check("a refused create includes the fix in CLI terms and the API docs", refused.code === 4 && refused.stderr === "" &&
-    error?.fix === "Remove `--ttl never` to use the default lifetime, or keep it and pass an API key with `--api-key` or `INSTAHOST_API_KEY`." &&
+    error?.fix === "Remove `--ttl never` to use the default lifetime, or pass an operator key with `--api-key` or `INSTAHOST_API_KEY`." &&
     error.docs === `${fake.apiUrl}/docs/api/#error-persistent_requires_api_key`, JSON.stringify(refused));
 
   await writeFile(join(project, "replay.txt"), "create replay\n");

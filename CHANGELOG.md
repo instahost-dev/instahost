@@ -2,6 +2,12 @@
 
 Changes to `@instahost/cli` and its agent skill.
 
+## 0.4.0
+
+- After a successful anonymous `share` or `publish`, the CLI prints the service's one-time link on a separate `Claim (private)` line and includes it as `claim_url` in JSON. Open it privately, sign in and confirm in the same tab. Keyed uploads and older servers omit the link.
+- The CLI uses the upload gateway when the service advertises it for the upload and every file fits. It can still upload with presigned URLs.
+- The agent skill and CLI documentation describe private handoff and self-serve account keys for uploads lasting up to 30 days.
+
 ## 0.3.1
 
 - When the CLI recognises the API's advice, `error.fix` now names the CLI's own options and environment variables (`--ttl`, `--api-key`, `INSTAHOST_API_KEY`, `--token`, `INSTAHOST_DELETE_TOKEN` and `--content-type`) instead of HTTP headers and body fields. It also states the value to use, such as the longest `--ttl` or the time a daily quota resets. For example, `share --ttl never` without an API key says to remove `--ttl never` or pass an API key with `--api-key` or `INSTAHOST_API_KEY`.

@@ -44,11 +44,11 @@ A site is a directory with `index.html` at its root. Its pages must use relative
 | Option | Commands | Meaning |
 |---|---|---|
 | `--json` | all | Print exactly one JSON document on stdout for every outcome, and nothing on stderr unless `--verbose`. |
-| `--api-key <key>` | all | An API key (`ihk_...`); else `INSTAHOST_API_KEY`. Longer lifetimes, `--ttl never` and higher limits. Keys are issued by the operator. |
+| `--api-key <key>` | all | Use this key (`ihk_...`) or set `INSTAHOST_API_KEY`. Create a self-serve account key for uploads lasting up to 30 days. [InstaHost Console](https://console.instahost.dev/) |
 | `--verbose` | all | Diagnostics on stderr, with tokens and URL signatures masked. |
 | `--help`, `-h` | all | Usage. With `--json`: `{"ok": true, "help": "..."}`. |
 | `--version` | all | The CLI version. With `--json`: `{"ok": true, "version": "..."}`. |
-| `--ttl <lifetime>` | share, publish | A number with `s`, `m`, `h` or `d` (`30m`, `24h`, `7d`), plain seconds, or `never` (persistent; needs an API key). Default 24 hours; anonymous maximum 7 days. |
+| `--ttl <lifetime>` | share, publish | A duration such as `30m`, `24h`, `7d` or a number of seconds. Defaults to 24 hours. Anonymous uploads can last up to 7 days and account-key uploads up to 30 days. `never` requires an operator key and enabled persistence. |
 | `--access <mode>` | share, publish | `unlisted` (default), `public`, or `private` (share only). |
 | `--name <filename>` | share | The name to share the file under (no `/`); the default is the file's own name. |
 | `--content-type <type>` | share | Declare the media type instead of deriving it from the extension. |
@@ -94,21 +94,24 @@ Paths are relative to the site root and sizes are in bytes. Warnings can flag ro
 
 ## Output
 
-Without `--json`, the result goes to stdout (URL, access URL, expiry and the delete command, `npx -y @instahost/cli delete <id> --token ...`), and skipped files, warnings and errors go to stderr. With `--json`, `share` and `publish` print:
+Without `--json`, stdout shows the content URL, any private access or claim link, the expiry and the delete command. Skipped files, warnings and errors go to stderr. An anonymous `share` or `publish` with `--json` can return the following document.
 
 ```json
 {"ok": true, "id": "...", "type": "site", "access": "unlisted", "url": "https://<id>.instahost.cloud/",
  "expires_at": "2026-11-29T10:00:00Z", "delete_token": "ihd_...", "access_token": null, "access_url": null,
+ "claim_url": "https://console.instahost.dev/claim/<id>#<one-time-token>",
  "file_count": 12, "total_bytes": 482113,
  "skipped": [{"path": ".git/", "reason": "sensitive"}],
  "warnings": []}
 ```
 
-`access_token` and `access_url` are set for private files. `delete` prints `{"ok": true, "id": "...", "status": "deleted", "deleted_at": "..."}`. Every failure prints one document:
+`access_url` opens a private file for a recipient. `claim_url` lets the publisher add the upload to their account. It appears on success as **Claim (private)** in the terminal. Keyed uploads and older servers omit it. Give the full claim link only to the publisher through a private channel. Open it before the upload expires, sign in and select **Claim artifact** in the same browser tab.
+
+`delete` prints `{"ok": true, "id": "...", "status": "deleted", "deleted_at": "..."}`. Every failure prints one document:
 
 ```json
 {"ok": false, "error": {"code": "persistent_requires_api_key", "message": "Persistent artifacts need an API key.",
- "fix": "Remove `--ttl never` to use the default lifetime, or keep it and pass an API key with `--api-key` or `INSTAHOST_API_KEY`.",
+ "fix": "Remove `--ttl never` to use the default lifetime, or pass an operator key with `--api-key` or `INSTAHOST_API_KEY`.",
  "docs": "https://instahost.dev/docs/api/#error-persistent_requires_api_key", "exit_code": 4}}
 ```
 

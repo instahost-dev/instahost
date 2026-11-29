@@ -93,8 +93,8 @@ describe("share", () => {
     });
   });
 
-  it("human mode prints URL, Expires and Delete on stdout and nothing else", async () => {
-    await withFake({}, async (fake) => {
+  it("human mode prints URL, Expires and Delete on stdout for an older server", async () => {
+    await withFake({ claimLinks: false }, async (fake) => {
       const r = await run(["share", join(dir, "notes.txt"), "--api-url", fake.apiUrl]);
       assert.equal(r.code, 0);
       assert.match(r.stdout, /^URL {6}http:\/\/files\.localhost:9\/[a-z2-7]{26}\/notes\.txt\nExpires {2}2026-11-22T00:00:00Z\nDelete {3}npx -y @instahost\/cli delete [a-z2-7]{26} --token ihd_\S+\n$/);
@@ -129,6 +129,109 @@ describe("share", () => {
         assert.equal(fake.requests.length, 0);
       } finally {
         await done();
+      }
+    });
+  });
+});
+
+describe("private claim links", () => {
+  const commands = [
+    ["share", join(dir, "notes.txt"), "--access", "private"],
+    ["publish", join(dir, "small-site")],
+  ];
+  const gateway = { limits: { anonymous: true, api_key: true, single_request_max_bytes: 1024 } };
+  for (const transport of ["gateway", "presigned"]) {
+    for (const args of commands) {
+      for (const json of [true, false]) {
+        it(`${args[0]} returns the replayed ${transport} claim link in ${json ? "JSON" : "human output"}`, async () => {
+          await withFake({
+            gateway: transport === "gateway" ? gateway : undefined,
+            hooks: { create: (_req, { attempt }) => attempt === 1 ? "drop-after-create" : null },
+          }, async (fake) => {
+            const result = await run([...args, "--api-url", fake.apiUrl, "--verbose", ...(json ? ["--json"] : [])]);
+            assert.equal(result.code, 0);
+            assert.match(result.stderr, /\(replayed\)/);
+            assert.equal(fake.artifacts.size, 1);
+            const [artifact] = fake.artifacts.values();
+            assert.ok(artifact?.claimToken);
+            assert.equal(artifact.status, "published");
+            assert.equal(!!artifact.gateway, transport === "gateway");
+            const link = `https://console.example.test/claim/${artifact.id}#${artifact.claimToken}`;
+            assert.equal(result.stdout.split(artifact.claimToken).length, 2);
+            assert.ok(!result.stderr.includes(artifact.claimToken));
+            assert.ok(fake.requests.every((r) => ![r.path, JSON.stringify(r.headers), r.body.toString()].some((s) => s.includes(artifact.claimToken!))));
+            if (json) {
+              assert.equal(result.json.claim_url, link);
+              if (artifact.access === "private") assert.equal(result.json.access_url, `${result.json.url}?token=${result.json.access_token}`);
+            } else {
+              assert.ok(result.stdout.split("\n").includes(`Claim (private)  ${link}`));
+              if (artifact.access === "private") assert.match(result.stdout, /^Access +\S+\?token=iha_/m);
+            }
+          });
+        });
+      }
+    }
+  }
+
+  it("omits the link from keyed uploads and older-server successes", async () => {
+    for (const keyed of [true, false]) {
+      await withFake({ apiKeys: [API_KEY], claimLinks: keyed }, async (fake) => {
+        for (const command of commands) {
+          const args = [...command, "--api-url", fake.apiUrl, ...(keyed ? ["--api-key", API_KEY] : [])];
+          const json = await run([...args, "--json"]);
+          assert.equal(json.code, 0);
+          assert.ok(!Object.hasOwn(json.json, "claim_url"));
+          const human = await run(args);
+          assert.equal(human.code, 0);
+          assert.doesNotMatch(human.stdout, /Claim \(private\)|ihc_/);
+        }
+      });
+    }
+  });
+
+  it("keeps claim tokens out of warnings, skipped paths, dry runs and verbose logs", async () => {
+    const token = `ihc_${"w".repeat(43)}`;
+    const target = join(dir, "warning-site");
+    await writeTree(target, { "index.html": "home", [`prefix${token}.html`]: '<img src="/x">', [`.${token}`]: "skip" });
+    await withFake({}, async (fake) => {
+      for (const dry of [true, false]) {
+        for (const json of [true, false]) {
+          const result = await run(["publish", target, "--api-url", fake.apiUrl, "--verbose", ...(dry ? ["--dry-run"] : []), ...(json ? ["--json"] : [])]);
+          assert.equal(result.code, 0);
+          assert.ok(!(result.stdout + result.stderr).includes(token));
+          assert.match(json ? result.stdout : result.stderr, /prefixihc_\*\*\*\.html/);
+          if (dry) {
+            assert.doesNotMatch(result.stdout, /claim_url|Claim \(private\)/);
+            assert.equal(fake.requests.length, 0);
+          }
+        }
+      }
+    });
+  });
+
+  it("redacts claim credentials echoed by complete and preserves the usable delete command", async () => {
+    await withFake({ hooks: { complete: (req, { artifact }) => {
+      const token = artifact!.claimToken!;
+      return { status: 422, body: { error: {
+        code: `bad_${token}`, message: `failed #${token}`, fix: `retry #${token}`,
+        docs: `http://${req.headers.host}/docs/#${token}`, details: { paths: [`path_${token}`], [token]: { nested: token } },
+      } } };
+    } } }, async (fake) => {
+      for (const json of [true, false]) {
+        const result = await run([...commands[0]!, "--api-url", fake.apiUrl, "--verbose", ...(json ? ["--json"] : [])]);
+        assert.equal(result.code, 8);
+        const artifact = [...fake.artifacts.values()].at(-1)!;
+        assert.ok(!(result.stdout + result.stderr).includes(artifact.claimToken!));
+        if (json) {
+          const recovery = result.json.error.details.artifact;
+          assert.deepEqual(Object.keys(recovery).sort(), ["access_url", "delete_token", "id", "url"]);
+          assert.equal(recovery.delete_token, artifact.deleteToken);
+          assert.match(recovery.access_url, /\?token=iha_/);
+        } else {
+          assert.ok(result.stderr.includes(`npx -y @instahost/cli delete ${artifact.id} --token ${artifact.deleteToken}`));
+        }
+        const deleted = await run(["delete", artifact.id, "--token", artifact.deleteToken, "--api-url", fake.apiUrl, "--json"]);
+        assert.equal(deleted.json.status, "deleted");
       }
     });
   });

@@ -1,5 +1,5 @@
 // --ttl parsing: <n>s|m|h|d, a bare number of seconds, or "never"
-// (persistent: true, which needs an API key). The server enforces the minimum and maximum.
+// (persistent: true, which needs an operator key and enabled persistence). The server enforces the minimum and maximum.
 import { usageError } from "./errors.ts";
 
 export type Lifetime = { kind: "ttl"; seconds: number } | { kind: "persistent" };

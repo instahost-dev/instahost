@@ -24,11 +24,12 @@ Usage:
 
 Options for every command:
   --json               print exactly one JSON document on stdout (success or failure)
-  --api-key <key>      API key for longer lifetimes, --ttl never and higher limits (or INSTAHOST_API_KEY)
+  --api-key <key>      API key for longer lifetimes and higher limits (or INSTAHOST_API_KEY)
   --verbose            diagnostics on stderr (tokens and signatures are masked)
   --help, --version
 
---ttl takes a number with s, m, h or d (30m, 24h, 7d), plain seconds, or "never" (needs an API key).
+--ttl takes a number with s, m, h or d (30m, 24h, 7d), plain seconds, or "never" (requires an operator key and enabled persistence).
+Account keys from https://console.instahost.dev allow lifetimes up to 30 days.
 Anonymous artifacts live 24 hours by default and at most 7 days.
 publish skips dotfiles (except .well-known), credentials (.env*, keys, .git, ...) and OS metadata,
 and lists them under "skipped". Sites must use relative URLs (Vite: base: "./").
