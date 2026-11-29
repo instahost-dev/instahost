@@ -2,6 +2,10 @@
 
 Changes to `@instahost/cli` and its agent skill.
 
+## 0.4.1
+
+- Correct the CLI advice, documentation and agent skill to show that self-serve account keys allow uploads lasting up to 90 days.
+
 ## 0.4.0
 
 - After a successful anonymous `share` or `publish`, the CLI prints the service's one-time link on a separate `Claim (private)` line and includes it as `claim_url` in JSON. Open it privately, sign in and confirm in the same tab. Keyed uploads and older servers omit the link.

@@ -93,7 +93,7 @@ export function cliFix(apiFix: unknown, phase: Phase, details: Readonly<Record<s
     case "persistent_requires_api_key":
       return create ? "Remove `--ttl never` to use the default lifetime, or pass an operator key with `--api-key` or `INSTAHOST_API_KEY`." : undefined;
     case "persistence_disabled":
-      if (create && details?.reason === "persistence_disabled") return "Use a duration of up to 30 days with an account key, for example `--ttl 30d`.";
+      if (create && details?.reason === "persistence_disabled") return "Use a duration of up to 90 days with an account key, for example `--ttl 90d`.";
       return create ? "Remove `--ttl never` or replace it with a duration, because persistent artifacts are switched off; /v1/limits gives the longest lifetime." : undefined;
     case "anonymous_disabled":
       return create ? "Pass an API key with `--api-key` or `INSTAHOST_API_KEY`, because anonymous uploads are switched off." : undefined;

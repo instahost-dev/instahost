@@ -52,7 +52,7 @@ The skill is [`skills/instahost/SKILL.md`](skills/instahost/SKILL.md); on older 
 - **Public**: anyone with the URL can open it, and it may be indexed.
 - **Private** (files only): only the returned `access_url` opens it.
 
-Links expire after 24 hours by default and after at most 7 days without an API key. Create a self-serve account key in the console for uploads lasting up to 30 days. `--ttl never` requires an operator key and enabled persistence. [InstaHost Console](https://console.instahost.dev/)
+Links expire after 24 hours by default and after at most 7 days without an API key. Create a self-serve account key in the console for uploads lasting up to 90 days. `--ttl never` requires an operator key and enabled persistence. [InstaHost Console](https://console.instahost.dev/)
 
 Never share credentials or private data: the CLI refuses common credential file names and skips dotfiles when publishing, but it checks names, not contents. Publish a build output directory, never a repository root or home directory. Current limits are at [instahost.dev/v1/limits](https://instahost.dev/v1/limits).
 

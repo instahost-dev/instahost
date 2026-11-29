@@ -44,11 +44,11 @@ A site is a directory with `index.html` at its root. Its pages must use relative
 | Option | Commands | Meaning |
 |---|---|---|
 | `--json` | all | Print exactly one JSON document on stdout for every outcome, and nothing on stderr unless `--verbose`. |
-| `--api-key <key>` | all | Use this key (`ihk_...`) or set `INSTAHOST_API_KEY`. Create a self-serve account key for uploads lasting up to 30 days. [InstaHost Console](https://console.instahost.dev/) |
+| `--api-key <key>` | all | Use this key (`ihk_...`) or set `INSTAHOST_API_KEY`. Create a self-serve account key for uploads lasting up to 90 days. [InstaHost Console](https://console.instahost.dev/) |
 | `--verbose` | all | Diagnostics on stderr, with tokens and URL signatures masked. |
 | `--help`, `-h` | all | Usage. With `--json`: `{"ok": true, "help": "..."}`. |
 | `--version` | all | The CLI version. With `--json`: `{"ok": true, "version": "..."}`. |
-| `--ttl <lifetime>` | share, publish | A duration such as `30m`, `24h`, `7d` or a number of seconds. Defaults to 24 hours. Anonymous uploads can last up to 7 days and account-key uploads up to 30 days. `never` requires an operator key and enabled persistence. |
+| `--ttl <lifetime>` | share, publish | A duration such as `30m`, `24h`, `7d` or a number of seconds. Defaults to 24 hours. Anonymous uploads can last up to 7 days and account-key uploads up to 90 days. `never` requires an operator key and enabled persistence. |
 | `--access <mode>` | share, publish | `unlisted` (default), `public`, or `private` (share only). |
 | `--name <filename>` | share | The name to share the file under (no `/`); the default is the file's own name. |
 | `--content-type <type>` | share | Declare the media type instead of deriving it from the extension. |
