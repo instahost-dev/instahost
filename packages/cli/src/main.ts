@@ -29,7 +29,7 @@ Options for every command:
   --help, --version
 
 --ttl takes a number with s, m, h or d (30m, 24h, 7d), plain seconds, or "never" (requires an operator key and enabled persistence).
-Account keys from https://console.instahost.dev allow lifetimes up to 30 days.
+Account keys from https://console.instahost.dev allow lifetimes up to 90 days.
 Anonymous artifacts live 24 hours by default and at most 7 days.
 publish skips dotfiles (except .well-known), credentials (.env*, keys, .git, ...) and OS metadata,
 and lists them under "skipped". Sites must use relative URLs (Vite: base: "./").

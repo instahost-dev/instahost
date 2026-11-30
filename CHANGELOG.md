@@ -4,7 +4,7 @@ Changes to `@instahost/cli` and its agent skill.
 
 ## 0.4.1
 
-- Correct the CLI advice, documentation and agent skill to show that self-serve account keys allow uploads lasting up to 90 days.
+- Correct `--help`, the CLI advice, the documentation and the agent skill to show that self-serve account keys allow uploads lasting up to 90 days.
 
 ## 0.4.0
 
