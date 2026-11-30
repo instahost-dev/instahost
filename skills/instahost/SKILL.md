@@ -70,7 +70,7 @@ Follow `error.fix` and look up any values it names in `error.details`. When `err
 
 ## Lifetimes and access
 
-- `--ttl` takes a number with `s`, `m`, `h` or `d` (for example `30m` or `2h`), or plain seconds. Anonymous uploads last up to 7 days. Self-serve account keys allow up to 30 days. `--ttl never` requires an operator key and enabled persistence.
+- `--ttl` takes a number with `s`, `m`, `h` or `d` (for example `30m` or `2h`), or plain seconds. Anonymous uploads last up to 7 days. Self-serve account keys allow up to 90 days. `--ttl never` requires an operator key and enabled persistence.
 - `--access unlisted` (the default): anyone with the URL can open it; search engines are asked not to index it.
 - `--access public`: anyone with the URL can open it, and search engines may index it.
 - `--access private` (share only): the file opens only through `access_url`. Sites cannot be private.

@@ -58,7 +58,7 @@ const ROWS: Row[] = [
   },
   {
     row: "2 (account key)", rule: "persistence_disabled", command: "share", args: [...share, "--ttl", "never", "--api-key", API_KEY], status: 403, code: "forbidden", details: { reason: "persistence_disabled" }, exit: 4,
-    fix: "Use a duration of up to 30 days with an account key, for example `--ttl 30d`.",
+    fix: "Use a duration of up to 90 days with an account key, for example `--ttl 90d`.",
   },
   {
     row: "2 (anonymous)", rule: "persistence_disabled", command: "publish", args: [...publish, "--ttl", "never"], status: 403, code: "persistent_requires_api_key", exit: 4,
