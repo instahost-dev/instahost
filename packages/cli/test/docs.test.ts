@@ -146,11 +146,15 @@ describe("the CLI reference (packages/cli/README.md)", () => {
 
 describe("account-key lifetime", () => {
   // The service lets self-serve account-key uploads last up to 90 days (/v1/limits
-  // account.max_ttl_seconds = 7776000). Every place that states the limit must say the same.
+  // account.max_ttl_seconds = 7776000). Every number of days stated after an account-key mention,
+  // on the same line, must be 90.
   const texts: [string, string][] = [...DOCS.map((doc) => [doc, read(doc)] as [string, string]), ["--help", HELP]];
   for (const [name, text] of texts) {
     it(`${name} states the 90-day account-key maximum`, () => {
-      const stated = [...text.matchAll(/account[- ]keys?\b[^\n]*?up to (\d+) days/gi)].map((m) => Number(m[1]));
+      const stated = text.split("\n").flatMap((line) => {
+        const at = line.search(/account[- ]keys?\b/i);
+        return at < 0 ? [] : [...line.slice(at).matchAll(/\b(\d+)[- ]days?\b/gi)].map((m) => Number(m[1]));
+      });
       assert.ok(stated.length > 0, `${name}: no account-key lifetime`);
       assert.deepEqual(stated, stated.map(() => 90), name);
     });
