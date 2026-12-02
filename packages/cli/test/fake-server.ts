@@ -386,7 +386,11 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
         inFlight--;
       }
     }
-    if (!manages(artifact)) return send(res, auth || signature ? 403 : 401, apiError(auth || signature ? "forbidden" : "unauthorized", "This credential cannot manage this artifact."));
+    if (!manages(artifact)) {
+      if (!auth && !signature) return send(res, 401, apiError("unauthorized", "This credential cannot manage this artifact."));
+      return send(res, 403, apiError("forbidden", "This credential cannot manage this artifact.", undefined,
+        "Use this artifact's own delete token or the API key that created it."));
+    }
 
     if (req.method === "POST" && parts[3] === "uploads") {
       if (artifact.gateway) return send(res, 409, apiError("upload_protocol_unavailable", "This artifact uses the gateway."));

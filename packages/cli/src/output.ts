@@ -152,7 +152,7 @@ export function printHuman(streams: Streams, doc: ResultDocument): void {
       operator_key: "Operator API key",
       anonymous: "Anonymous",
       installation: "Linked installation",
-      unlinked: "Unlinked installation. Approve the pending link or run instahost link again.",
+      unlinked: "Unlinked installation. Approve the pending link or run `npx -y @instahost/cli link` again.",
     };
     streams.stdout(`${descriptions[doc.kind]}\n`);
     return;

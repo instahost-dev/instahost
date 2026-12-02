@@ -71,11 +71,13 @@ npx -y @instahost/cli whoami --json
 npx -y @instahost/cli share ./report.pdf --access private --require-account --json
 ```
 
-`link` creates or reuses the installation key and returns `approval_url`, `comparison_code`, and `expires_at`. Open the full approval URL privately, sign in, and confirm that the installation name and eight-character code match. The link expires after ten minutes. The CLI exits while you approve in the browser. Run `link` again if the approval link expired or the installation was revoked.
+`link` returns `approval_url`, `comparison_code`, and `expires_at` when approval is needed. It saves a new installation key after receiving a valid approval link. Open the full URL privately, sign in, and confirm that the installation name and eight-character code match. The link expires after ten minutes. If the installation already has an active approval, `link --json` returns `ok: true`, `kind: "installation"`, and `grant_id`. Run `link` again if the approval link expired or the installation was revoked.
 
 `whoami --json` returns `ok` and a `kind` of `anonymous`, `unlinked`, `installation`, `account_key`, or `operator_key`. An approved installation also returns `grant_id`. Once approved, `share` and `publish` use the installation for future uploads. An explicit API key takes precedence. An installation without active approval stops the upload and tells you how to recover.
 
 The key is stored on a POSIX filesystem under `$XDG_CONFIG_HOME/instahost` when `XDG_CONFIG_HOME` is absolute, or `~/.config/instahost` by default. The directory has mode `0700` and the key has mode `0600`. Workspaces using the same credential store share an installation. A workspace with its own store needs its own approval.
+
+To return to anonymous uploads, move that installation's `installation-*.key` file out of the directory above. For an individual command, you can point `XDG_CONFIG_HOME` to an empty absolute directory. In either case, omit `--api-key` and `--require-account` and unset `INSTAHOST_API_KEY`.
 
 You can list and revoke installations in the console. A new approval covers future uploads. Use the console to manage artifacts from an earlier approval after revoking it. To add an earlier anonymous upload to the account, use the artifact's own claim link. [InstaHost Console](https://console.instahost.dev/)
 

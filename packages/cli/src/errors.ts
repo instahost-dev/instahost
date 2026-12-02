@@ -39,11 +39,11 @@ export const LOCAL_FIX = {
   upload_failed: "Run the command again later.",
   bad_response: UPDATE_FIX,
   unsafe_url: UPDATE_FIX,
-  installation_storage: "Check `details.path` and restore owner-only permissions or the original key. If the key is lost or corrupt, revoke the installation in the InstaHost Console, move the unusable key aside, and run `npx -y @instahost/cli link` again.",
-  installation_unlinked: "Check for a pending link and approve it in the InstaHost Console. If it expired or the installation was revoked, run `npx -y @instahost/cli link` again. Check with `npx -y @instahost/cli whoami --json`.",
+  installation_storage: "Check `details.path` and its permissions, or set `XDG_CONFIG_HOME` to an absolute path you control. If the key is lost or corrupt, revoke the installation in the InstaHost Console, move the unusable key aside, and run `npx -y @instahost/cli link` again.",
+  installation_unlinked: "Check for a pending link and approve it in the InstaHost Console. If it expired or the installation was revoked, run `npx -y @instahost/cli link` again. To upload anonymously, use an empty absolute `XDG_CONFIG_HOME` and omit `--require-account`.",
   account_required: "Run `npx -y @instahost/cli link`, approve this installation in the InstaHost Console, and retry. You can also pass an account API key.",
   operator_key: "Pass an account API key, or remove the operator key from `--api-key` and `INSTAHOST_API_KEY` to use a linked installation.",
-  delete_credential_required: "Pass the artifact's delete token or creating API key, run delete from the linked installation that created it, or manage the artifact in the InstaHost Console.",
+  delete_credential_required: "Pass the artifact's delete token with `--token` or `INSTAHOST_DELETE_TOKEN`, or use the API key or linked installation that created it. You can also manage account artifacts in the InstaHost Console.",
 } as const;
 
 const API_FALLBACK_FIX: Record<Exclude<ExitCode, 0>, string> = {

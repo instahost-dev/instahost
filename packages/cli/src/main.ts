@@ -34,7 +34,7 @@ Options for every command:
 --ttl takes a number with s, m, h or d (30m, 24h, 7d), plain seconds, or "never" (requires an operator key and enabled persistence).
 Account keys from https://console.instahost.dev allow lifetimes up to 90 days.
 Anonymous artifacts live 24 hours by default and at most 7 days.
-link prints a private approval URL and comparison code for future uploads from this installation.
+link prints a private approval URL and comparison code, or reports an already linked installation.
 whoami reports which upload credential the CLI is using. Explicit API keys take precedence.
 --require-account requires an approved installation or an account API key before uploading.
 publish skips dotfiles (except .well-known), credentials (.env*, keys, .git, ...) and OS metadata,

@@ -10,7 +10,7 @@
 //   terms (guidance.ts).
 import { USER_AGENT, isLoopbackHost } from "./config.ts";
 import { CliError, EXIT, type Phase } from "./errors.ts";
-import { type CredentialSource, cliFix } from "./guidance.ts";
+import { type CredentialSource, type SentCredential, cliFix } from "./guidance.ts";
 import { type InstallationAuth, installationHeader } from "./installation.ts";
 import { describeUrl, redact } from "./redact.ts";
 
@@ -104,18 +104,21 @@ function errorDocs(value: unknown, apiOrigin: string): string | undefined {
   }
 }
 
-function credentialErrorFix(status: number, phase: Phase, installation: boolean, sent: CredentialSource | "unknown" | null): string | undefined {
+const INSTALLATION_AUTH_ERRORS = new Set(["invalid_signature", "invalid_installation_signature", "invalid_installation_grant"]);
+
+function credentialErrorFix(status: number, phase: Phase, code: string, message: string, sent: SentCredential): string | undefined {
   if (phase === "identity" && status === 404) {
     return "Use an InstaHost service that supports installation linking, or check whether account features are enabled for this service.";
   }
   if (status !== 401 && status !== 403) return;
-  if (installation) {
-    if (phase === "delete" && status === 403) {
-      return "Delete from the installation and approval that created this artifact, or delete it in the InstaHost Console.";
+  if (sent === "installation") {
+    // The service also uses unauthorized for errors unrelated to installation credentials.
+    const installationUnauthorized = code === "unauthorized" && (message === "The installation signature is invalid or expired."
+      || message === "This installation has no active grant for this request.");
+    if (installationUnauthorized || INSTALLATION_AUTH_ERRORS.has(code)) {
+      return "Check your system clock and run `npx -y @instahost/cli whoami --json`. If approval expired or was revoked, run `npx -y @instahost/cli link` and approve again in the InstaHost Console.";
     }
-    return "Check your system clock and run `npx -y @instahost/cli whoami --json`. If approval expired or was revoked, run `npx -y @instahost/cli link` and approve again in the InstaHost Console.";
-  }
-  if (phase === "identity" && sent) {
+  } else if (phase === "identity" && sent) {
     return `Check the API key from ${sent === "unknown" ? "your configuration" : sent}, or replace it with an active account key from the InstaHost Console.`;
   }
 }
@@ -262,8 +265,8 @@ export class ApiClient {
       // The CLI's own wording for an API sentence it recognises (guidance.ts), else the API's. A
       // token sent when the command has no credential of its own (the delete token that create
       // returned) has no source the CLI can name.
-      const sent = options.token ? (this.#credentialSource ?? "unknown") : null;
-      const authFix = credentialErrorFix(res.status, options.phase, Boolean(options.installation), sent);
+      const sent = options.installation ? "installation" : options.token ? (this.#credentialSource ?? "unknown") : null;
+      const authFix = credentialErrorFix(res.status, options.phase, code, message, sent);
       const fix = override?.fix ?? authFix ?? cliFix(apiFix, options.phase, details, sent)
         ?? (typeof apiFix === "string" && apiFix.length > 0 && apiFix.length <= 500 ? apiFix : undefined);
       const error = CliError.api(code, message, res.status, options.phase,

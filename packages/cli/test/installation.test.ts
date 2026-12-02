@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, readdir, realpath, rename, stat, symlink, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { ApiClient } from "../src/api-client.ts";
+import { RECOGNISED_API_FIXES } from "../src/guidance.ts";
 import { loadInstallation } from "../src/installation.ts";
 import { type FakeOptions, startFake } from "./fake-server.ts";
 import { fileTempDir, run, tempDir, writeTree } from "./helpers.ts";
@@ -42,7 +43,7 @@ describe("installation credentials", () => {
     const env = { XDG_CONFIG_HOME: await realpath(dir.dir) };
     const approval = async (api: string, consoleOrigin: string) => run(["link", "--json", "--api-url", api], {
       env,
-      fetch: async () => Response.json({
+      fetch: async (_, init) => init?.method === "GET" ? Response.json({ kind: "unlinked" }) : Response.json({
         approval_url: `${consoleOrigin}/link/#ihl_test.challenge`,
         comparison_code: "ABCDEFG2",
         expires_at: new Date(Date.now() + 600_000).toISOString(),
@@ -58,6 +59,7 @@ describe("installation credentials", () => {
       assert.equal((await approval("http://console.localhost:8787", "http://console.localhost:8787")).code, 2);
       assert.equal((await approval("https://instahost.dev", "http://console.localhost:8787")).json.error.code, "bad_response");
       assert.equal((await approval("https://instahost.dev", "https://console.example")).json.error.code, "bad_response");
+      assert.equal(await loadInstallation("https://instahost.dev", env), null);
       assert.equal((await approval("https://instahost.dev", "https://console.instahost.dev")).code, 0);
     } finally {
       await dir.cleanup();
@@ -81,10 +83,17 @@ describe("installation credentials", () => {
       const pending = t.fake.links.get(new URL(approvalUrl).hash.slice(1))!;
       assert.equal(pending.label, "Reporting agent");
       assert.deepEqual((await t.call(["whoami"])).json, { ok: true, kind: "unlinked" });
+      const human = await run(["whoami", "--api-url", t.fake.apiUrl], { env: t.env });
+      assert.match(human.stdout, /npx -y @instahost\/cli link/);
       const unlinked = await t.call(["share", join(TEMP, "report.pdf")]);
       assert.equal(unlinked.code, 4);
       assert.equal(unlinked.json.error.code, "installation_unlinked");
       assert.match(unlinked.json.error.fix, /pending.*expired.*revoked/);
+      assert.match(unlinked.json.error.fix, /XDG_CONFIG_HOME/);
+      const missingToken = await t.call(["delete", anonymous.json.id]);
+      assert.equal(missingToken.json.error.code, "delete_credential_required");
+      assert.match(missingToken.json.error.fix, /--token.*INSTAHOST_DELETE_TOKEN/);
+      assert.equal((await t.call(["delete", anonymous.json.id, "--token", anonymous.json.delete_token])).json.status, "deleted");
       pending.expiresAt = Date.now() - 1;
       assert.equal(t.fake.approve(approvalUrl), undefined);
       assert.equal((await t.call(privateShare)).json.error.code, "installation_unlinked");
@@ -110,6 +119,8 @@ describe("installation credentials", () => {
       assert.ok(grant);
       assert.equal(t.fake.approve(url), undefined);
       assert.deepEqual((await t.call(["whoami"])).json, { ok: true, kind: "installation", grant_id: grant });
+      assert.deepEqual((await t.call(["link"])).json, { ok: true, kind: "installation", grant_id: grant });
+      assert.equal(t.fake.requests.filter((request) => request.path === "/v1/link").length, 1);
       const shared = await t.call(privateShare);
       assert.equal(shared.code, 0, shared.stdout);
       assert.equal(shared.json.access, "private");
@@ -139,6 +150,36 @@ describe("installation credentials", () => {
       assert.notEqual(creates[0]?.headers.authorization, creates[1]?.headers.authorization);
       assert.ok(requests.filter((r) => r.server === "s3").every((r) => !r.headers.authorization));
       assert.ok(requests.filter((r) => r.path === "/v1/whoami").every((r) => API_GRANT(r.headers.authorization) === "-"));
+    } finally {
+      await t.stop();
+    }
+  });
+
+  it("preserves TTL and service guidance for other linked request errors", async () => {
+    const t = await setup({ hooks: { create: ({ body }) => {
+      const { ttl_seconds } = JSON.parse(body.toString("utf8"));
+      if (ttl_seconds === 7_862_400) {
+        return { status: 422, body: { error: {
+          code: "ttl_too_long", message: "TTL exceeds the account limit.", details: { max_ttl_seconds: 7_776_000 },
+          fix: RECOGNISED_API_FIXES.ttl_too_long[0],
+        } } };
+      }
+      if (ttl_seconds === 3600) {
+        return { status: 401, body: { error: {
+          code: "unauthorized", message: "The request was refused.", fix: "Contact the service operator.",
+        } } };
+      }
+      return null;
+    } } });
+    try {
+      assert.ok(t.fake.approve(await t.link()));
+      const persistent = await t.call([...privateShare, "--ttl", "never"]);
+      assert.equal(persistent.json.error.code, "persistent_requires_api_key");
+      assert.match(persistent.json.error.fix, /Remove `--ttl never`/);
+      const long = await t.call([...privateShare, "--ttl", "91d"]);
+      assert.equal(long.json.error.fix, "Use `--ttl 90d` or shorter; see /v1/limits.");
+      const refused = await t.call([...privateShare, "--ttl", "1h"]);
+      assert.equal(refused.json.error.fix, "Contact the service operator.");
     } finally {
       await t.stop();
     }
@@ -211,7 +252,7 @@ describe("installation credentials", () => {
       assert.equal(t.fake.artifacts.get(recovery.id)?.status, "pending");
       assert.ok(t.fake.objects.size > 0);
       assert.equal(API_GRANT(t.fake.requests.find((r) => r.path.endsWith("/complete"))?.headers.authorization), creatingGrant);
-      assert.equal((await t.call(["delete", recovery.id])).json.error.code, "installation_unlinked");
+      assert.equal((await t.call(["delete", recovery.id])).json.error.code, "delete_credential_required");
       const otherEnv = { XDG_CONFIG_HOME: await realpath(other.dir) };
       const otherLink = await t.call(["link"], otherEnv);
       assert.ok(t.fake.approve(otherLink.json.approval_url));
@@ -273,6 +314,19 @@ describe("installation credentials", () => {
 });
 
 describe("installation key storage", () => {
+  it("leaves uploads anonymous when the service does not support linking", async () => {
+    const t = await setup({ hooks: { link: () => ({ status: 404 }) } });
+    try {
+      const failed = await t.call(["link"]);
+      assert.equal(failed.code, 9);
+      assert.equal(await loadInstallation(t.fake.apiUrl, t.env), null);
+      assert.match((await t.call(["share", join(TEMP, "report.pdf")])).json.delete_token, /^ihd_/);
+      assert.match((await t.call(["publish", join(TEMP, "site")])).json.delete_token, /^ihd_/);
+    } finally {
+      await t.stop();
+    }
+  });
+
   it("uses anonymous credentials in an insecure directory with only another origin's key", async () => {
     const t = await setup();
     const other = await startFake();
@@ -311,14 +365,32 @@ describe("installation key storage", () => {
     }
   });
 
+  it("lets anonymous uploads proceed when the config path cannot be searched", async (test) => {
+    const t = await setup();
+    try {
+      await mkdir(t.config, { mode: 0o000 });
+      const probe = await stat(join(t.config, ".config")).catch((err: NodeJS.ErrnoException) => err.code);
+      if (probe === "ENOENT") return test.skip("The test process can search directories without execute permission.");
+      assert.equal(probe, "EACCES");
+      const env = { HOME: t.config, XDG_CONFIG_HOME: undefined };
+      assert.match((await t.call(["share", join(TEMP, "report.pdf")], env)).json.delete_token, /^ihd_/);
+      assert.equal((await t.call(privateShare, env)).json.error.code, "account_required");
+      assert.equal((await t.call(["link"], env)).json.error.code, "installation_storage");
+    } finally {
+      await chmod(t.config, 0o700);
+      await t.stop();
+    }
+  });
+
   it("uses one mode-0600 key for concurrent links and a different key for a different origin", async () => {
     const t = await setup();
     const other = await startFake();
     try {
       const approvals = await Promise.all(Array.from({ length: 8 }, () => t.link()));
       assert.equal(new Set(approvals).size, approvals.length);
-      const keys = new Set([...t.fake.links.values()].map(({ publicKey }) => publicKey));
+      const keys = new Set(approvals.map((url) => t.fake.links.get(new URL(url).hash.slice(1))?.publicKey));
       assert.equal(keys.size, 1);
+      assert.ok(!keys.has(undefined));
       const storage = join(t.config, "instahost");
       assert.equal((await stat(storage)).mode & 0o777, 0o700);
       const entries = await readdir(storage);
@@ -330,6 +402,23 @@ describe("installation key storage", () => {
       assert.equal((await readdir(storage)).length, 2);
     } finally {
       await other.stop();
+      await t.stop();
+    }
+  });
+
+  it("uses a trusted symlinked parent and checks the resolved path's permissions", async () => {
+    const t = await setup();
+    try {
+      const target = join(dirname(t.config), "settings");
+      await mkdir(target, { mode: 0o700 });
+      await symlink(target, t.config);
+      const grant = t.fake.approve(await t.link());
+      assert.ok(grant);
+      assert.deepEqual((await t.call(["whoami"])).json, { ok: true, kind: "installation", grant_id: grant });
+      assert.equal((await readdir(join(target, "instahost"))).length, 1);
+      await chmod(target, 0o777);
+      assert.equal((await t.call(["link"])).json.error.code, "installation_storage");
+    } finally {
       await t.stop();
     }
   });

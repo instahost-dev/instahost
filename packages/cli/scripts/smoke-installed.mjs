@@ -147,9 +147,12 @@ try {
   await chmod(config, 0o700);
   const links = await Promise.all(["Reporting A", "Reporting B"].map((label) =>
     exec(bin, ["link", "--label", label, ...testArgs], { cwd: project })));
-  const approval = single(links[0]?.stdout ?? "");
+  const approvals = links.map((link) => single(link.stdout));
+  const keys = approvals.map((approval) => typeof approval?.approval_url === "string"
+    ? fake.links.get(new URL(approval.approval_url).hash.slice(1))?.publicKey : undefined);
   check("concurrent installed link commands reuse a key", links.every((link) => link.code === 0 && link.stderr === "") &&
-    typeof approval?.approval_url === "string" && new Set([...fake.links.values()].map((entry) => entry.publicKey)).size === 1);
+    keys.every((key) => key && key === keys[0]));
+  const [approval] = approvals;
   const pending = await exec(bin, ["whoami", ...testArgs], { cwd: project });
   check("installed whoami reports pending approval", pending.code === 0 && single(pending.stdout)?.kind === "unlinked");
   const grant = approval?.approval_url && fake.approve(approval.approval_url);
