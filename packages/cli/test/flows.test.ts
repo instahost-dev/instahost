@@ -165,7 +165,7 @@ describe("private claim links", () => {
               if (artifact.access === "private") assert.equal(result.json.access_url, `${result.json.url}?token=${result.json.access_token}`);
             } else {
               assert.ok(result.stdout.split("\n").includes(`Claim (private)  ${link}`));
-              if (artifact.access === "private") assert.match(result.stdout, /^Access +\S+\?token=iha_/m);
+              if (artifact.access === "private") assert.match(result.stdout, /^Access \(private\) +\S+\?token=iha_/m);
             }
           });
         });

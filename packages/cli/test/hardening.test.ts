@@ -39,7 +39,7 @@ describe("upload URLs across several lifetimes", () => {
   }
   async function createVia(fake: Fake, files: { path: string; size: number; md5: string }[]) {
     const client = new ApiClient({ apiUrl: fake.apiUrl, sleep: async () => {} });
-    const created = await createArtifact(client, { type: "site", files: files.map(({ path, size, md5: m }) => ({ path, size, md5: m })) }, null);
+    const created = await createArtifact(client, { type: "site", files: files.map(({ path, size, md5: m }) => ({ path, size, md5: m })) });
     return { client, created };
   }
 

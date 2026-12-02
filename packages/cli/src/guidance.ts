@@ -11,8 +11,8 @@ import { parseTtl } from "./ttl.ts";
 /** Where the command's API key or delete token came from (main.ts applies the documented precedence). */
 export type CredentialSource = "--api-key" | "INSTAHOST_API_KEY" | "--token" | "INSTAHOST_DELETE_TOKEN";
 
-/** The credential a request sent: its source, "unknown" when the caller did not say, or null for none. */
-export type SentCredential = CredentialSource | "unknown" | null;
+/** The credential a request sent, including installation signatures and tokens of unknown origin. */
+export type SentCredential = CredentialSource | "installation" | "unknown" | null;
 
 /**
  * The API sentences each rewrite replaces. Each entry is keyed by an error code, for that code's
@@ -77,7 +77,8 @@ export function utcTime(value: unknown): string | undefined {
 
 const isApiKeySource = (credential: SentCredential): credential is "--api-key" | "INSTAHOST_API_KEY" =>
   credential === "--api-key" || credential === "INSTAHOST_API_KEY";
-const isKnownSource = (credential: SentCredential): credential is CredentialSource => credential !== null && credential !== "unknown";
+const isKnownSource = (credential: SentCredential): credential is CredentialSource =>
+  credential !== null && credential !== "unknown" && credential !== "installation";
 
 /**
  * The CLI's sentence for an API `fix`, or undefined to pass the API sentence through. Pure:
@@ -93,7 +94,11 @@ export function cliFix(apiFix: unknown, phase: Phase, details: Readonly<Record<s
     case "persistent_requires_api_key":
       return create ? "Remove `--ttl never` to use the default lifetime, or pass an operator key with `--api-key` or `INSTAHOST_API_KEY`." : undefined;
     case "persistence_disabled":
-      if (create && details?.reason === "persistence_disabled") return "Use a duration of up to 90 days with an account key, for example `--ttl 90d`.";
+      if (create && details?.reason === "persistence_disabled") {
+        return credential === "installation"
+          ? "Use a duration of up to 90 days, for example `--ttl 90d`."
+          : "Use a duration of up to 90 days with an account key, for example `--ttl 90d`.";
+      }
       return create ? "Remove `--ttl never` or replace it with a duration, because persistent artifacts are switched off; /v1/limits gives the longest lifetime." : undefined;
     case "anonymous_disabled":
       return create ? "Pass an API key with `--api-key` or `INSTAHOST_API_KEY`, because anonymous uploads are switched off." : undefined;
@@ -127,9 +132,14 @@ export function cliFix(apiFix: unknown, phase: Phase, details: Readonly<Record<s
       if (phase === "delete") return `Pass the artifact's delete token with \`--token\`, or replace the API key in \`${credential}\` with its owner's valid key.`;
       return;
     case "forbidden":
-      return phase === "delete" && isKnownSource(credential)
-        ? `Pass this artifact's own delete token with \`--token\`, or the API key that created it with \`--api-key\`, because the credential in \`${credential}\` cannot manage it.`
-        : undefined;
+      if (phase !== "delete") return;
+      if (credential === "installation") {
+        return "Delete from the installation and approval that created this artifact, or delete it in the InstaHost Console.";
+      }
+      if (isKnownSource(credential)) {
+        return `Pass this artifact's own delete token with \`--token\`, or the API key that created it with \`--api-key\`, because the credential in \`${credential}\` cannot manage it.`;
+      }
+      return;
     case "invalid_request":
       return create && details?.field === CONTENT_TYPE_FIELD ? "Correct `--content-type` to a lowercase media type such as `text/plain`, or leave the option out." : UPDATE_FIX;
     case "invalid_json":

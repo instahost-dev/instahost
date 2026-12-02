@@ -3,7 +3,7 @@
 // means the CLI asks for an API URL.
 import { usageError } from "./errors.ts";
 
-export const VERSION = "0.4.1";
+export const VERSION = "0.5.0";
 /**
  * The production API origin. The service's deploy preflight refuses to deploy an API origin that
  * differs from this value in the CLI version it pins, so changing the API domain needs a CLI release
@@ -59,7 +59,8 @@ const DELETE_TOKEN = /^ihd_[A-Za-z0-9_-]{43}$/;
 export function resolveApiKey(flag: string | undefined, env: NodeJS.ProcessEnv): string | null {
   const raw = flag ?? (env.INSTAHOST_API_KEY || undefined);
   if (raw === undefined) return null;
-  if (!API_KEY.test(raw)) throw usageError("The API key is malformed (expected ihk_<id>_<secret>).");
+  const source = flag === undefined ? "INSTAHOST_API_KEY" : "--api-key";
+  if (!API_KEY.test(raw)) throw usageError(`The API key from ${source} is malformed. Supply a key in the form ihk_<id>_<secret>, or remove it to use local installation credentials.`);
   return raw;
 }
 

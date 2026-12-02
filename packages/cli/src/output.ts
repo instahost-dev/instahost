@@ -19,7 +19,7 @@ export interface PublishedDocument {
   access: string;
   url: string;
   expires_at: string | null;
-  delete_token: string;
+  delete_token?: string;
   access_token: string | null;
   access_url: string | null;
   claim_url?: string;
@@ -47,7 +47,19 @@ export interface PublishPreviewDocument {
   warnings: Warning[];
 }
 
-export type ResultDocument = PublishedDocument | DeletedDocument | PublishPreviewDocument;
+export interface LinkDocument {
+  ok: true;
+  approval_url: string;
+  comparison_code: string;
+  expires_at: string;
+}
+
+export type WhoamiDocument = { ok: true } & (
+  | { kind: "installation"; grant_id: string }
+  | { kind: "account_key" | "operator_key" | "anonymous" | "unlinked"; grant_id?: never }
+);
+
+export type ResultDocument = PublishedDocument | DeletedDocument | PublishPreviewDocument | LinkDocument | WhoamiDocument;
 
 export interface ErrorDocument {
   ok: false;
@@ -55,6 +67,7 @@ export interface ErrorDocument {
 }
 
 const ARTIFACT_FIX = "The artifact in `details.artifact` may exist: delete it with its `delete_token`.";
+const LINKED_ARTIFACT_FIX = "The artifact in `details.artifact` may exist. Run delete with its id from the installation that created it, or use the InstaHost Console if that approval is no longer active.";
 
 export interface Streams {
   stdout: (text: string) => void;
@@ -66,7 +79,7 @@ export interface Streams {
 export function redactValue(value: unknown): unknown {
   if (typeof value === "string") return redact(value);
   if (Array.isArray(value)) return value.map(redactValue);
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [redactUploadAndClaimTokens(k), redactValue(v)]));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [redactCredentials(k), redactValue(v)]));
   return value;
 }
 
@@ -80,16 +93,17 @@ export function errorDocument(err: CliError): ErrorDocument {
     const a = err.artifact;
     details = { ...details, artifact: {
       id: redactUploadAndClaimTokens(a.id),
-      url: redactUploadAndClaimTokens(a.url),
-      delete_token: redactUploadAndClaimTokens(a.delete_token),
-      access_url: a.access_url === null ? null : redactUploadAndClaimTokens(a.access_url),
+      url: redact(a.url),
+      ...(a.delete_token !== undefined ? { delete_token: redactUploadAndClaimTokens(a.delete_token) } : {}),
+      ...(a.access_url !== undefined ? { access_url: a.access_url === null ? null : redactUploadAndClaimTokens(a.access_url) } : {}),
     } };
   }
-  const fix = redactCredentials(err.fix) + (err.artifact ? ` ${ARTIFACT_FIX}` : "");
+  const artifactFix = err.artifact?.delete_token === undefined ? LINKED_ARTIFACT_FIX : ARTIFACT_FIX;
+  const fix = redactCredentials(err.fix) + (err.artifact ? ` ${artifactFix}` : "");
   return {
     ok: false,
     error: {
-      code: redactUploadAndClaimTokens(err.code),
+      code: redactCredentials(err.code),
       message: redact(err.message),
       ...(details ? { details } : {}),
       fix,
@@ -128,6 +142,21 @@ const SKIP_LABEL: Record<Skipped["reason"], string> = {
 // otherwise carry terminal escape sequences (clipboard writes, hidden or rewritten lines).
 export function printHuman(streams: Streams, doc: ResultDocument): void {
   const t = terminalSafe;
+  if ("approval_url" in doc) {
+    streams.stdout(`Approve (private)  ${t(doc.approval_url)}\nComparison code   ${t(doc.comparison_code)}\nExpires           ${t(doc.expires_at)}\nOpen the approval link in the InstaHost Console and confirm that the code matches.\n`);
+    return;
+  }
+  if ("kind" in doc) {
+    const descriptions = {
+      account_key: "Account API key",
+      operator_key: "Operator API key",
+      anonymous: "Anonymous",
+      installation: "Linked installation",
+      unlinked: "Unlinked installation. Approve the pending link or run `npx -y @instahost/cli link` again.",
+    };
+    streams.stdout(`${descriptions[doc.kind]}\n`);
+    return;
+  }
   if ("skipped" in doc) {
     for (const s of doc.skipped) streams.stderr(`skipped  ${t(s.path)}  (${SKIP_LABEL[s.reason]})\n`);
     for (const w of doc.warnings) streams.stderr(`warning  ${t(w.message)}${w.paths?.length ? `: ${t(w.paths.join(", "))}` : ""}\n`);
@@ -138,11 +167,12 @@ export function printHuman(streams: Streams, doc: ResultDocument): void {
     streams.stdout(`${lines.join("\n")}\n`);
     return;
   }
-  if ("delete_token" in doc) {
+  if ("skipped" in doc) {
     const lines = [`URL      ${t(doc.url)}`];
-    if (doc.access_url) lines.push(`Access   ${t(doc.access_url)}`);
+    if (doc.access_url) lines.push(`Access (private)  ${t(doc.access_url)}`);
     if (doc.claim_url) lines.push(`Claim (private)  ${t(doc.claim_url)}`);
-    lines.push(`Expires  ${doc.expires_at ?? "never"}`, `Delete   ${DELETE_COMMAND} ${doc.id} --token ${t(doc.delete_token)}`);
+    const token = doc.delete_token === undefined ? "" : ` --token ${t(doc.delete_token)}`;
+    lines.push(`Expires  ${t(doc.expires_at ?? "never")}`, `Delete   ${DELETE_COMMAND} ${t(doc.id)}${token}`);
     streams.stdout(`${lines.join("\n")}\n`);
     return;
   }
@@ -163,7 +193,11 @@ export function printHumanError(streams: Streams, err: CliError): void {
   if (err.docs) lines.push(`  docs: ${terminalSafe(redactCredentials(err.docs))}`);
   if (err.artifact) {
     const a = err.artifact;
-    lines.push(`instahost: the artifact may exist (${t(a.url)}); delete it with: ${DELETE_COMMAND} ${t(a.id)} --token ${terminalSafe(redactUploadAndClaimTokens(a.delete_token))}`);
+    if (a.delete_token === undefined) {
+      lines.push(`instahost: the artifact may exist (${t(a.url)}). From the creating installation, run ${DELETE_COMMAND} ${t(a.id)}. If the approval is inactive, use the InstaHost Console.`);
+    } else {
+      lines.push(`instahost: the artifact may exist (${t(a.url)}); delete it with: ${DELETE_COMMAND} ${t(a.id)} --token ${terminalSafe(redactUploadAndClaimTokens(a.delete_token))}`);
+    }
   }
   streams.stderr(`${lines.join("\n")}\n`);
 }

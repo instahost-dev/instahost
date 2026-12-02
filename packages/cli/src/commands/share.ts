@@ -4,6 +4,7 @@
 // ~/.ssh or .git is refused even if its own name looks harmless).
 import { lstat, realpath } from "node:fs/promises";
 import { basename, resolve, sep } from "node:path";
+import { isLoopbackHost } from "../config.ts";
 import { CliError, EXIT, inputError } from "../errors.ts";
 import type { PublishedDocument } from "../output.ts";
 import { type Lifetime, lifetimeFields } from "../ttl.ts";
@@ -23,6 +24,22 @@ export interface ShareOptions {
 function refuseSensitive(label: string, path: string): void {
   const rule = sensitiveRule(path);
   if (rule) throw inputError("sensitive_file", `Refusing to share ${label}: it looks like a credential or VCS data (${rule}).`, { paths: [{ path: basename(path), reason: rule }] });
+}
+
+function checkPrivateAccess(value: unknown, artifactUrl: string, apiOrigin: string): void {
+  if (typeof value === "string") {
+    try {
+      const access = new URL(value);
+      const artifact = new URL(artifactUrl);
+      const local = access.protocol === "http:" && apiOrigin.startsWith("http:")
+        && (isLoopbackHost(access.hostname) || access.hostname === "files.localhost");
+      if ((access.protocol === "https:" || local) && !access.username && !access.password && !access.hash
+        && !artifact.username && !artifact.password && !artifact.search && !artifact.hash
+        && access.origin === artifact.origin && access.pathname === artifact.pathname
+        && access.searchParams.get("token")) return;
+    } catch {}
+  }
+  throw CliError.local("bad_response", "The API returned no usable private access URL.", EXIT.network);
 }
 
 export async function share(ctx: CommandContext, options: ShareOptions): Promise<PublishedDocument> {
@@ -53,22 +70,33 @@ export async function share(ctx: CommandContext, options: ShareOptions): Promise
 
   const { size, md5, dev, ino } = await hashFile(options.file, display);
   const file = { path: name, size, md5, content_type: options.contentType };
+  const auth = await ctx.uploadAuth();
   const created = await createArtifact(ctx.client, {
     type: "file", access: options.access, ...lifetimeFields(options.lifetime), files: [file],
-  }, ctx.apiKey);
-  const artifact = await afterCreate(created, async () => {
+  }, auth);
+  const linkedPrivate = auth.installation && options.access === "private";
+  const artifact = await afterCreate(created, auth, async () => {
+    if (linkedPrivate) {
+      if (created.artifact.access !== "private") throw CliError.local("bad_response", "The API did not confirm private access.", EXIT.network);
+      checkPrivateAccess(created.access_url, created.artifact.url, ctx.client.apiUrl);
+    }
     if (created.upload.protocol !== "gateway-v1" && !created.upload.files.length) {
       throw CliError.local("bad_response", "The API returned no upload URL.", EXIT.network);
     }
-    return uploadAndComplete({
+    const published = await uploadAndComplete({
       client: ctx.client,
       created,
-      apiKey: ctx.apiKey,
+      auth,
       files: [{ path: name, absPath: options.file, size, md5, dev, ino }],
       concurrency: 1,
       onProgress: ctx.onProgress,
       fetch: ctx.fetch,
     });
+    if (linkedPrivate) {
+      if (published.access !== "private") throw CliError.local("bad_response", "The API did not confirm private access.", EXIT.network);
+      checkPrivateAccess(created.access_url, published.url, ctx.client.apiUrl);
+    }
+    return published;
   });
   return {
     ok: true,
@@ -77,10 +105,10 @@ export async function share(ctx: CommandContext, options: ShareOptions): Promise
     access: artifact.access,
     url: artifact.url,
     expires_at: artifact.expires_at,
-    delete_token: created.delete_token,
+    ...(auth.installation ? {} : { delete_token: created.delete_token }),
     access_token: created.access_token ?? null,
     access_url: created.access_url ?? null,
-    ...(typeof created.claim_url === "string" && created.claim_url ? { claim_url: created.claim_url } : {}),
+    ...(!auth.installation && typeof created.claim_url === "string" && created.claim_url ? { claim_url: created.claim_url } : {}),
     file_count: artifact.file_count,
     total_bytes: artifact.total_bytes,
     skipped: [],

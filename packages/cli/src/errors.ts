@@ -39,6 +39,11 @@ export const LOCAL_FIX = {
   upload_failed: "Run the command again later.",
   bad_response: UPDATE_FIX,
   unsafe_url: UPDATE_FIX,
+  installation_storage: "Check `details.path` and its permissions, or set `XDG_CONFIG_HOME` to an absolute path you control. If the key is lost or corrupt, revoke the installation in the InstaHost Console, move the unusable key aside, and run `npx -y @instahost/cli link` again.",
+  installation_unlinked: "Check for a pending link and approve it in the InstaHost Console. If it expired or the installation was revoked, run `npx -y @instahost/cli link` again. To upload anonymously, use an empty absolute `XDG_CONFIG_HOME` and omit `--require-account`.",
+  account_required: "Run `npx -y @instahost/cli link`, approve this installation in the InstaHost Console, and retry. You can also pass an account API key.",
+  operator_key: "Pass an account API key, or remove the operator key from `--api-key` and `INSTAHOST_API_KEY` to use a linked installation.",
+  delete_credential_required: "Pass the artifact's delete token with `--token` or `INSTAHOST_DELETE_TOKEN`, or use the API key or linked installation that created it. You can also manage account artifacts in the InstaHost Console.",
 } as const;
 
 const API_FALLBACK_FIX: Record<Exclude<ExitCode, 0>, string> = {
@@ -60,8 +65,8 @@ type FailureExitCode = Exclude<ExitCode, 0>;
 export interface CreatedArtifact {
   id: string;
   url: string;
-  delete_token: string;
-  access_url: string | null;
+  delete_token?: string;
+  access_url?: string | null;
 }
 
 export class CliError extends Error {
@@ -102,7 +107,7 @@ export const usageError = (message: string, details?: Record<string, unknown>) =
 export const inputError = (code: LocalErrorCode, message: string, details?: Record<string, unknown>) => CliError.local(code, message, EXIT.localInput, details);
 
 /** Where an API error happened: the publication steps (uploads, PUT, complete) map 409/410/422 to 8. */
-export type Phase = "create" | "publish" | "delete";
+export type Phase = "create" | "publish" | "delete" | "identity";
 
 /** API error codes that end a publication (exit 8) wherever they appear in the publish phase. */
 const PUBLICATION_CODES = new Set(["upload_mismatch", "upload_incomplete", "artifact_failed", "artifact_not_pending", "upload_url_limit", "complete_attempt_limit", "gone"]);

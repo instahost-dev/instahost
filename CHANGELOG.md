@@ -2,6 +2,13 @@
 
 Changes to `@instahost/cli` and its agent skill.
 
+## 0.5.0
+
+- Added `link` and `whoami`. Approve a named CLI installation once in the console to attach its future uploads to an account.
+- Added `--require-account` to `share` and `publish`. The CLI checks the chosen credential before starting the upload. Explicit API keys take precedence.
+- Linked uploads use the creating installation's approval for upload and deletion and omit the delete token. If that approval is revoked, the publisher can manage its artifacts in the console.
+- Documented private handoffs for approval links and private file access URLs in the CLI reference and agent skill.
+
 ## 0.4.1
 
 - Correct `--help`, the CLI advice, the documentation and the agent skill to show that self-serve account keys allow uploads lasting up to 90 days.

@@ -17,7 +17,7 @@ npx -y @instahost/cli share hello.txt --ttl 1h --json
 npx -y @instahost/cli publish hello-site --ttl 1h --json
 ```
 
-Each command prints one JSON document. Open its `url`, or use `access_url` to open a private file. If the command fails, read `error.fix`.
+Each command prints one JSON document. Open its `url` for public or unlisted content. For a private file, give `access_url` only to the intended reader in private. If the command fails, read `error.fix`.
 
 After a successful anonymous upload, the service may also return a one-time `claim_url`. The terminal labels it **Claim (private)**. Give that link only to the publisher in private. To add the upload to your account, open the full link, sign in and select **Claim artifact** in the same tab. Keep the `delete_token` for cleanup:
 
@@ -33,6 +33,16 @@ instahost share report.pdf --json
 ```
 
 The [CLI reference](packages/cli/README.md) covers every command, option, output field and exit code.
+
+## Upload to your account
+
+```sh
+npx -y @instahost/cli link --label "Reporting workspace"
+npx -y @instahost/cli whoami --json
+npx -y @instahost/cli share report.pdf --access private --require-account --json
+```
+
+Open the private approval URL in the console, sign in, and compare the installation name and code before approving. Once `whoami` reports `installation`, future uploads from that credential store go to your account. Explicit API keys take precedence. Approve each workspace that uses separate credential storage. Earlier anonymous uploads can still be claimed individually.
 
 ## For agents
 
@@ -52,7 +62,7 @@ The skill is [`skills/instahost/SKILL.md`](skills/instahost/SKILL.md); on older 
 - **Public**: anyone with the URL can open it, and it may be indexed.
 - **Private** (files only): only the returned `access_url` opens it.
 
-Links expire after 24 hours by default and after at most 7 days without an API key. Create a self-serve account key in the console for uploads lasting up to 90 days. `--ttl never` requires an operator key and enabled persistence. [InstaHost Console](https://console.instahost.dev/)
+Links expire after 24 hours by default. Anonymous uploads last up to 7 days. A linked installation or a self-serve account key allows uploads lasting up to 90 days. `--ttl never` requires an operator key and enabled persistence. [InstaHost Console](https://console.instahost.dev/)
 
 Never share credentials or private data: the CLI refuses common credential file names and skips dotfiles when publishing, but it checks names, not contents. Publish a build output directory, never a repository root or home directory. Current limits are at [instahost.dev/v1/limits](https://instahost.dev/v1/limits).
 

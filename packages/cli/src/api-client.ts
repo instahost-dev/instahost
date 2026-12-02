@@ -10,7 +10,8 @@
 //   terms (guidance.ts).
 import { USER_AGENT, isLoopbackHost } from "./config.ts";
 import { CliError, EXIT, type Phase } from "./errors.ts";
-import { type CredentialSource, cliFix } from "./guidance.ts";
+import { type CredentialSource, type SentCredential, cliFix } from "./guidance.ts";
+import { type InstallationAuth, installationHeader } from "./installation.ts";
 import { describeUrl, redact } from "./redact.ts";
 
 export const API_TIMEOUT_MS = 30_000;
@@ -34,16 +35,20 @@ export interface ClientOptions {
   fetch?: typeof fetch;
 }
 
-type JsonCallOptions = {
+/** A request uses exactly one credential mechanism. */
+export type ApiAuth =
+  | { token?: string | null; installation?: never }
+  | { installation: InstallationAuth; token?: never };
+
+type JsonCallOptions = ApiAuth & {
   body?: unknown;
-  /** Bearer credential (delete token or API key); sent only to the API origin. */
-  token?: string | null;
   upload?: never;
 } & ({ phase: "create"; idempotencyKey: string; retry?: never } | { phase: Exclude<Phase, "create">; retry?: false });
 
 type UploadCallOptions = {
   phase: "publish";
   token: string;
+  installation?: never;
   body?: never;
   retry?: never;
   upload: { open: () => Promise<Blob>; path: string; until: number };
@@ -99,6 +104,25 @@ function errorDocs(value: unknown, apiOrigin: string): string | undefined {
   }
 }
 
+const INSTALLATION_AUTH_ERRORS = new Set(["invalid_signature", "invalid_installation_signature", "invalid_installation_grant"]);
+
+function credentialErrorFix(status: number, phase: Phase, code: string, message: string, sent: SentCredential): string | undefined {
+  if (phase === "identity" && status === 404) {
+    return "Use an InstaHost service that supports installation linking, or check whether account features are enabled for this service.";
+  }
+  if (status !== 401 && status !== 403) return;
+  if (sent === "installation") {
+    // The service also uses unauthorized for errors unrelated to installation credentials.
+    const installationUnauthorized = code === "unauthorized" && (message === "The installation signature is invalid or expired."
+      || message === "This installation has no active grant for this request.");
+    if (installationUnauthorized || INSTALLATION_AUTH_ERRORS.has(code)) {
+      return "Check your system clock and run `npx -y @instahost/cli whoami --json`. If approval expired or was revoked, run `npx -y @instahost/cli link` and approve again in the InstaHost Console.";
+    }
+  } else if (phase === "identity" && sent) {
+    return `Check the API key from ${sent === "unknown" ? "your configuration" : sent}, or replace it with an active account key from the InstaHost Console.`;
+  }
+}
+
 export class ApiClient {
   readonly apiUrl: string;
   readonly #credentialSource: CredentialSource | null;
@@ -133,7 +157,7 @@ export class ApiClient {
     if (url.origin !== this.apiUrl) {
       throw CliError.local("unsafe_url", "The API returned a URL on another origin; refusing to send credentials there.", EXIT.network, { url: describeUrl(url.href) });
     }
-    if (url.username || url.password || (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopbackHost(url.hostname)))) {
+    if (url.username || url.password || url.hash || (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopbackHost(url.hostname)))) {
       throw CliError.local("unsafe_url", "The API returned an unsafe URL.", EXIT.network, { url: describeUrl(url.href) });
     }
     return url;
@@ -163,12 +187,15 @@ export class ApiClient {
       const started = Date.now();
       const timeout = upload ? Math.min(upload.until - started, 2_147_483_647) : API_TIMEOUT_MS;
       if (timeout <= 0) throw uploadEnded();
+      const auth = options.installation && installationHeader(options.installation, method, url, body, key);
+      // Sign each retry with a fresh nonce while preserving the create idempotency key.
+      const requestHeaders = auth ? { ...headers, authorization: auth } : headers;
       let res: Response;
       let text: string;
       try {
         // The body read is guarded too: a connection cut or the timeout during the body is a
         // network failure like any other.
-        res = await this.#fetch(url, { method, headers, body: bytes ?? body, redirect: "error", signal: AbortSignal.timeout(timeout) });
+        res = await this.#fetch(url, { method, headers: requestHeaders, body: bytes ?? body, redirect: "error", signal: AbortSignal.timeout(timeout) });
         text = await res.text();
       } catch (err) {
         const reason = redactKey(failureReason(err));
@@ -185,7 +212,9 @@ export class ApiClient {
       this.log(`api ${method} ${url.pathname} -> ${res.status} (${Date.now() - started} ms)${replayed ? " (replayed)" : ""}`);
       let parsed: unknown = null;
       try {
-        parsed = text ? JSON.parse(res.ok ? text : redactKey(text)) : null;
+        const signature = auth?.split(".").at(-1);
+        const safeText = signature ? text.replaceAll(signature, "***") : text;
+        parsed = text ? JSON.parse(res.ok ? text : redactKey(safeText)) : null;
       } catch {}
       if (res.ok) {
         if (upload) {
@@ -236,8 +265,9 @@ export class ApiClient {
       // The CLI's own wording for an API sentence it recognises (guidance.ts), else the API's. A
       // token sent when the command has no credential of its own (the delete token that create
       // returned) has no source the CLI can name.
-      const sent = options.token ? (this.#credentialSource ?? "unknown") : null;
-      const fix = override?.fix ?? cliFix(apiFix, options.phase, details, sent)
+      const sent = options.installation ? "installation" : options.token ? (this.#credentialSource ?? "unknown") : null;
+      const authFix = credentialErrorFix(res.status, options.phase, code, message, sent);
+      const fix = override?.fix ?? authFix ?? cliFix(apiFix, options.phase, details, sent)
         ?? (typeof apiFix === "string" && apiFix.length > 0 && apiFix.length <= 500 ? apiFix : undefined);
       const error = CliError.api(code, message, res.status, options.phase,
         retryAfter === null ? details : { ...details, retry_after_seconds: retryAfter },

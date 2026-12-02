@@ -24,6 +24,8 @@ export const PACKAGE_ROOT: string = (() => {
 /** The repository root (two levels above the package). */
 export const REPO_ROOT: string = join(PACKAGE_ROOT, "..", "..");
 
+const testHome = await fileTempDir();
+
 export interface Run {
   code: number;
   stdout: string;
@@ -39,7 +41,7 @@ export async function run(argv: string[], options: { env?: NodeJS.ProcessEnv; tt
   let stderr = "";
   const sleeps: number[] = [];
   const code = await main(argv, {
-    env: options.env ?? {},
+    env: { HOME: testHome, XDG_CONFIG_HOME: join(testHome, ".config"), ...options.env },
     streams: { stdout: (t) => void (stdout += t), stderr: (t) => void (stderr += t), stderrIsTty: options.tty ?? false },
     sleep: async (s) => void sleeps.push(s),
     fetch: options.fetch,
