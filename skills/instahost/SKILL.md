@@ -1,6 +1,6 @@
 ---
 name: instahost
-description: Share a local file or publish a built static site and get an HTTPS link, with no account or login, using the InstaHost CLI (npx -y @instahost/cli). Use when the user asks for a shareable link to a file (report, screenshot, PDF, JSON, media) or to a website directory with an index.html, or asks to take such a link down.
+description: Share a local file or publish a built static site with the InstaHost CLI (npx -y @instahost/cli). Use when the user asks for an HTTPS link to a file or site, wants to link a CLI installation for future account uploads, or asks to remove an InstaHost link.
 ---
 
 # InstaHost
@@ -39,6 +39,26 @@ Check that every path in `files` is meant to be reachable by anyone who has the 
 npx -y @instahost/cli publish ./dist --json
 ```
 
+## Upload to the publisher's account
+
+Installation linking and `--require-account` require CLI 0.5.0 or later. Use `--require-account` when the publisher wants the upload in their account. Check the selected credential first.
+
+```sh
+npx -y @instahost/cli whoami --json
+```
+
+If `kind` is `operator_key`, use an account API key or omit `--api-key` and unset `INSTAHOST_API_KEY` for the commands that should use the installation. Run `whoami` again with that credential selection. An explicit key continues to take precedence after approval. If `kind` is `anonymous` or `unlinked` and there is no pending approval to finish, start a link.
+
+```sh
+npx -y @instahost/cli link --label "Reporting workspace" --json
+```
+
+Give the publisher the full `approval_url` and `comparison_code` privately. Ask them to sign in to the console, compare the name and code, and approve before `expires_at`. The approval link lasts ten minutes. Once they approve, check `whoami` again and proceed when `kind` is `installation` or `account_key`. Each separate credential store needs its own approval. Start a fresh link if it expires or the installation is revoked and the user wants to link it again.
+
+```sh
+npx -y @instahost/cli share report.pdf --access private --require-account --json
+```
+
 ## Read the result
 
 Always pass `--json`: the CLI then prints exactly one JSON document on stdout, whatever happens. Parse it instead of reading the human output. npm may add its own notices on stderr; they are not errors. If stdout is not one JSON document, the CLI did not run (npx could not fetch or start it, for example offline): report the npm error from stderr instead.
@@ -51,9 +71,9 @@ Success (share and publish):
 | `id` | The artifact id (26 characters). |
 | `type` | `file` or `site`. |
 | `access` | `unlisted`, `public` or `private`. |
-| `url` | The link to give the user. |
+| `url` | The content URL for public or unlisted artifacts. For private files use `access_url`. |
 | `expires_at` | When the link stops working (ISO 8601), or `null` for a persistent artifact. |
-| `delete_token` | `ihd_...`, shown once. The only way to delete the artifact without an API key. Keep it, and do not post it anywhere public. |
+| `delete_token` | `ihd_...`, shown once and omitted for linked uploads. Keep it private. |
 | `access_token`, `access_url` | Set for private files only; `access_url` opens the file. Otherwise `null`. |
 | `claim_url` | Optional one-time link for the publisher to add an anonymous upload to their account. Keyed uploads and older servers omit it. |
 | `file_count`, `total_bytes` | What was uploaded. |
@@ -62,15 +82,15 @@ Success (share and publish):
 
 Failure: `{"ok": false, "error": {"code": "...", "message": "...", "fix": "...", "docs": "...", "exit_code": 4}}`.
 
-Capture the JSON privately so raw command output stays out of shared transcripts and logs. Give the publisher the complete `claim_url`, including its fragment, in a private reply alongside their delete command. If the conversation is shared, use a private handoff such as a user-only file outside the published directory. Tell the publisher to open the link before expiry, sign in and select **Claim artifact** in the same browser tab. Leave that confirmation to the publisher.
+Capture the JSON privately so raw command output stays out of shared transcripts and logs. For a private file, give the full `access_url` only to the intended recipient through a private channel. When an anonymous upload includes a `claim_url`, give the complete link, including its fragment, only to the publisher in a private reply alongside their delete command. If the conversation is shared, use a private handoff such as a user-only file outside the published directory. Tell the publisher to open the claim link before expiry, sign in and select **Claim artifact** in the same browser tab. Leave that confirmation to the publisher.
 
 ### Handle a failure
 
-Follow `error.fix` and look up any values it names in `error.details`. When `error.details.artifact` is present, delete that artifact with its `delete_token`. If the fix calls for waiting more than about a minute or obtaining a credential, tell the user what `error.fix` says. Use `error.message` on CLI versions older than 0.3.0, which lack `error.fix`. An API error can include an `error.docs` link.
+Follow `error.fix` and look up any values it names in `error.details`. When `error.details.artifact` is present, the artifact may exist. Use its `delete_token` for cleanup if supplied. For a linked upload, the recovery fields are `id` and `url`. Use the id with the creating installation and approval, or send the publisher to **Artifacts** in the console if that approval is inactive. If the fix calls for waiting more than about a minute or obtaining a credential, tell the user what `error.fix` says. Use `error.message` on CLI versions older than 0.3.0. An API error can include an `error.docs` link.
 
 ## Lifetimes and access
 
-- `--ttl` takes a number with `s`, `m`, `h` or `d` (for example `30m` or `2h`), or plain seconds. Anonymous uploads last up to 7 days. Self-serve account keys allow up to 90 days. `--ttl never` requires an operator key and enabled persistence.
+- `--ttl` takes a number with `s`, `m`, `h` or `d` (for example `30m` or `2h`), or plain seconds. Anonymous uploads last up to 7 days. Linked installations and self-serve account keys allow up to 90 days. `--ttl never` requires an operator key and enabled persistence.
 - `--access unlisted` (the default): anyone with the URL can open it; search engines are asked not to index it.
 - `--access public`: anyone with the URL can open it, and search engines may index it.
 - `--access private` (share only): the file opens only through `access_url`. Sites cannot be private.
@@ -83,6 +103,14 @@ npx -y @instahost/cli share data.json --access private --ttl 30m --json
 ```
 
 ## Delete
+
+For a linked upload, use the artifact id from the installation and approval that created it. Omit explicit API keys and delete tokens so the CLI uses the installation. If the approval is inactive, the publisher can delete it in the console.
+
+```sh
+npx -y @instahost/cli delete <id> --json
+```
+
+For an upload with a delete token, pass it explicitly.
 
 ```sh
 npx -y @instahost/cli delete <id or URL> --token <delete_token> --json
@@ -102,7 +130,7 @@ INSTAHOST_DELETE_TOKEN=<delete_token> npx -y @instahost/cli delete <id or URL> -
 | 1 | Internal error in the CLI. |
 | 2 | Usage error or unsupported Node.js version. |
 | 3 | Local input refused. |
-| 4 | Authentication or authorization (HTTP 401 or 403). |
+| 4 | Authentication or authorization, including HTTP 401 or 403 and a missing or unusable account credential. |
 | 5 | Request rejected by the server. |
 | 6 | Rate limited or over quota (HTTP 429). |
 | 7 | Network or server failure. |
@@ -113,7 +141,7 @@ INSTAHOST_DELETE_TOKEN=<delete_token> npx -y @instahost/cli delete <id or URL> -
 
 - Anyone who has an unlisted or public content URL can open it.
 - Never upload credentials, keys, `.env` files or other private data unless the user explicitly asked for that file to be shared. The CLI refuses common credential names and skips dotfiles when publishing, but it checks names only, not contents.
-- Give the user the `url` and expiry. For a private file, give the `access_url` privately to the intended recipient. A public post, issue or PR may contain the public or unlisted content URL and its expiry. Keep claim links and delete commands out of public material, including the uploaded files themselves.
+- Give the user the content URL and expiry. For a private file, give `access_url` privately to the intended recipient. A public post, issue or PR may contain the public or unlisted content URL and its expiry. Keep approval URLs, comparison codes, private access URLs, claim links, and delete commands with tokens out of public material and uploaded files.
 - Check https://instahost.dev/v1/limits for current lifetimes, file and site size limits, file counts and quotas.
 - Users can create an account key in the console and supply it through `INSTAHOST_API_KEY`. Use a key only if the user provides it. [InstaHost Console](https://console.instahost.dev/)
 

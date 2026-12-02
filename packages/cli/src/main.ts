@@ -12,15 +12,18 @@ import { type Lifetime, parseTtl } from "./ttl.ts";
 import { DEFAULT_CONCURRENCY } from "./upload.ts";
 import type { CommandContext } from "./commands/context.ts";
 import { deleteArtifact } from "./commands/delete.ts";
+import { linkInstallation, uploadAuth, whoami } from "./commands/identity.ts";
 import { previewPublish, publish } from "./commands/publish.ts";
 import { share } from "./commands/share.ts";
 
 export const HELP = `instahost ${VERSION}: instant hosting and sharing for AI agents.
 
 Usage:
-  instahost share <file>    [--ttl 24h] [--access unlisted|public|private] [--name <filename>] [--content-type <type>]
-  instahost publish <dir>   [--ttl 24h] [--access unlisted|public] [--include-dotfiles] [--concurrency 6] [--dry-run]
-  instahost delete <id|url> [--token <ihd_...>]   (or the owner's API key)
+  instahost share <file>    [--ttl 24h] [--access unlisted|public|private] [--name <filename>] [--content-type <type>] [--require-account]
+  instahost publish <dir>   [--ttl 24h] [--access unlisted|public] [--include-dotfiles] [--concurrency 6] [--dry-run] [--require-account]
+  instahost delete <id|url> [--token <ihd_...>]
+  instahost link            [--label <name>]
+  instahost whoami
 
 Options for every command:
   --json               print exactly one JSON document on stdout (success or failure)
@@ -31,11 +34,14 @@ Options for every command:
 --ttl takes a number with s, m, h or d (30m, 24h, 7d), plain seconds, or "never" (requires an operator key and enabled persistence).
 Account keys from https://console.instahost.dev allow lifetimes up to 90 days.
 Anonymous artifacts live 24 hours by default and at most 7 days.
+link prints a private approval URL and comparison code for future uploads from this installation.
+whoami reports which upload credential the CLI is using. Explicit API keys take precedence.
+--require-account requires an approved installation or an account API key before uploading.
 publish skips dotfiles (except .well-known), credentials (.env*, keys, .git, ...) and OS metadata,
 and lists them under "skipped". Sites must use relative URLs (Vite: base: "./").
 publish --dry-run lists what would be published or skipped without contacting InstaHost.
-delete uses --token, else --api-key, else INSTAHOST_DELETE_TOKEN, else INSTAHOST_API_KEY; the
-environment keeps the token out of the process list.
+delete uses the first available credential in this order: --token, --api-key, INSTAHOST_DELETE_TOKEN,
+INSTAHOST_API_KEY, then this installation's active approval. Use the creating approval for linked uploads.
 On a failure, error.fix in the JSON output says what to do next.
 
 Exit codes: 0 ok, 1 internal error, 2 usage, 3 local input (missing file, no index.html, invalid or
@@ -65,6 +71,8 @@ export const OPTIONS = {
   concurrency: { type: "string" },
   "dry-run": { type: "boolean" },
   token: { type: "string" },
+  label: { type: "string" },
+  "require-account": { type: "boolean" },
 } as const;
 
 /**
@@ -78,9 +86,11 @@ export const UNDOCUMENTED_OPTIONS: readonly string[] = ["api-url"];
 export const GLOBAL = ["json", "api-url", "api-key", "verbose", "help", "version"];
 /** Options per command, on top of GLOBAL. */
 export const PER_COMMAND: Record<string, string[]> = {
-  share: ["ttl", "access", "name", "content-type"],
-  publish: ["ttl", "access", "include-dotfiles", "concurrency", "dry-run"],
+  share: ["ttl", "access", "name", "content-type", "require-account"],
+  publish: ["ttl", "access", "include-dotfiles", "concurrency", "dry-run", "require-account"],
   delete: ["token"],
+  link: ["label"],
+  whoami: [],
 };
 
 type Values = { [K in keyof typeof OPTIONS]?: (typeof OPTIONS)[K]["type"] extends "boolean" ? boolean : string };
@@ -122,13 +132,18 @@ function choice<T extends string>(flag: string, value: string | undefined, allow
  * The credential delete sends, and where it came from. Flags come before the environment:
  * --token, then --api-key, then INSTAHOST_DELETE_TOKEN, then INSTAHOST_API_KEY.
  */
-function deleteCredential(values: Values, env: NodeJS.ProcessEnv, apiKey: string | null, apiKeySource: CredentialSource | null): { credential: string | null; source: CredentialSource | null } {
+function keyCredential(values: Values, env: NodeJS.ProcessEnv): { credential: string | null; source: CredentialSource | null } {
+  const credential = resolveApiKey(values["api-key"], env);
+  return { credential, source: credential === null ? null : values["api-key"] !== undefined ? "--api-key" : "INSTAHOST_API_KEY" };
+}
+
+function deleteCredential(values: Values, env: NodeJS.ProcessEnv): ReturnType<typeof keyCredential> {
   const flagToken = resolveDeleteToken(values.token, {});
   if (flagToken !== null) return { credential: flagToken, source: "--token" };
-  if (values["api-key"] !== undefined) return { credential: apiKey, source: apiKeySource };
+  if (values["api-key"] !== undefined) return keyCredential(values, env);
   const envToken = resolveDeleteToken(undefined, env);
   if (envToken !== null) return { credential: envToken, source: "INSTAHOST_DELETE_TOKEN" };
-  return { credential: apiKey, source: apiKeySource };
+  return keyCredential(values, env);
 }
 
 async function run(argv: string[], deps: Required<Pick<MainDeps, "env">> & MainDeps, streams: Streams, json: boolean): Promise<ResultDocument | "help" | "version"> {
@@ -136,28 +151,34 @@ async function run(argv: string[], deps: Required<Pick<MainDeps, "env">> & MainD
   if (values.version) return "version";
   if (values.help || command === undefined || command === "help") return "help";
   const allowed = Object.hasOwn(PER_COMMAND, command) ? PER_COMMAND[command] : undefined;
-  if (!allowed) throw usageError(`Unknown command ${JSON.stringify(command)}; use share, publish or delete.`);
+  if (!allowed) throw usageError(`Unknown command ${JSON.stringify(command)}. Use share, publish, delete, link or whoami.`);
   for (const key of Object.keys(values)) {
     if (!GLOBAL.includes(key) && !allowed.includes(key)) throw usageError(`--${key} does not apply to ${command}.`);
   }
-  if (positionals.length !== 1) throw usageError(`${command} takes exactly one ${command === "share" ? "file" : command === "publish" ? "directory" : "artifact id"}.`);
+  if (command === "link" || command === "whoami") {
+    if (positionals.length) throw usageError(`${command} takes no positional arguments.`);
+  } else if (positionals.length !== 1) {
+    throw usageError(`${command} takes exactly one ${command === "share" ? "file" : command === "publish" ? "directory" : "artifact id"}.`);
+  }
   const target = positionals[0] as string;
 
   const apiUrl = resolveApiUrl(values["api-url"], deps.env);
-  const apiKey = resolveApiKey(values["api-key"], deps.env);
-  const apiKeySource: CredentialSource | null = apiKey === null ? null : values["api-key"] !== undefined ? "--api-key" : "INSTAHOST_API_KEY";
-  const deletion = command === "delete" ? deleteCredential(values, deps.env, apiKey, apiKeySource) : undefined;
+  const credential = command === "link" ? { credential: null, source: null }
+    : command === "delete" ? deleteCredential(values, deps.env) : keyCredential(values, deps.env);
   const client = new ApiClient({
     apiUrl,
-    credentialSource: deletion ? deletion.source : apiKeySource,
+    credentialSource: credential.source,
     log: values.verbose ? (line) => streams.stderr(`${line}\n`) : undefined,
     sleep: deps.sleep,
     fetch: deps.fetch,
   });
+  if (command === "link") return linkInstallation(client, deps.env, values.label);
+  if (command === "whoami") return whoami(client, { apiKey: credential.credential, env: deps.env });
+  if (command === "delete") return deleteArtifact({ client }, { ref: target, credential: credential.credential, env: deps.env });
   const showProgress = !json && !values.verbose && streams.stderrIsTty;
   const ctx: CommandContext = {
     client,
-    apiKey,
+    uploadAuth: () => uploadAuth(client, { apiKey: credential.credential, env: deps.env }, values["require-account"] ?? false),
     fetch: deps.fetch,
     onProgress: showProgress
       ? (done, total) => {
@@ -191,8 +212,7 @@ async function run(argv: string[], deps: Required<Pick<MainDeps, "env">> & MainD
     // A dry run has passed the same option and API key checks as a publish; it stops before any request.
     return values["dry-run"] ? previewPublish(options) : publish(ctx, options);
   }
-  if (command === "delete" && deletion) return deleteArtifact(ctx, { ref: target, credential: deletion.credential });
-  throw usageError(`Unknown command ${JSON.stringify(command)}; use share, publish or delete.`);
+  throw usageError(`Unknown command ${JSON.stringify(command)}.`);
 }
 
 /** Whether a "\ruploading n/N" progress line is still open on stderr (it must end before any error). */

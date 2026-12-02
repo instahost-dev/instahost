@@ -4,6 +4,7 @@
 import { CliError, EXIT, usageError } from "../errors.ts";
 import type { DeletedDocument } from "../output.ts";
 import type { CommandContext } from "./context.ts";
+import { deleteAuth } from "./identity.ts";
 
 const ARTIFACT_ID = /^[a-z2-7]{26}$/;
 
@@ -26,12 +27,11 @@ export function parseArtifactRef(ref: string): string {
   throw usageError(`${JSON.stringify(ref)} is not an artifact id (26 characters a-z and 2-7) or an artifact URL.`);
 }
 
-export async function deleteArtifact(ctx: CommandContext, options: { ref: string; credential: string | null }): Promise<DeletedDocument> {
+export async function deleteArtifact(ctx: Pick<CommandContext, "client">, options: { ref: string; credential: string | null; env: NodeJS.ProcessEnv }): Promise<DeletedDocument> {
   const id = parseArtifactRef(options.ref);
-  const credential = options.credential;
-  if (!credential) throw usageError("delete needs the artifact's delete token (--token or INSTAHOST_DELETE_TOKEN) or the owner's API key.");
+  const auth = await deleteAuth(ctx.client, options.credential, options.env);
   const r = await ctx.client.call<{ artifact: { id: string; status: string; deleted_at?: string } }>("DELETE", `/v1/artifacts/${id}`, {
-    token: credential,
+    ...auth,
     phase: "delete",
   });
   if (typeof r?.artifact?.id !== "string" || typeof r.artifact.status !== "string") throw CliError.local("bad_response", "The API's answer to delete has no artifact.", EXIT.network);

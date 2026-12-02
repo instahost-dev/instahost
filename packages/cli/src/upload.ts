@@ -18,7 +18,7 @@
 import { randomUUID } from "node:crypto";
 import { openAsBlob } from "node:fs";
 import { lstat } from "node:fs/promises";
-import { type ApiClient, BACKOFF_SECONDS, RETRIES } from "./api-client.ts";
+import { type ApiAuth, type ApiClient, BACKOFF_SECONDS, RETRIES } from "./api-client.ts";
 import { isLoopbackHost } from "./config.ts";
 import { CliError, EXIT, inputError } from "./errors.ts";
 import { describeUrl } from "./redact.ts";
@@ -61,7 +61,7 @@ export interface AuthorizedArtifact {
 
 export interface CreateResponse {
   artifact: AuthorizedArtifact;
-  delete_token: string;
+  delete_token?: string;
   access_token?: string;
   access_url?: string;
   claim_url?: string;
@@ -90,12 +90,8 @@ export interface PublishSession {
   created: CreateResponse;
   /** In manifest order (the order sent at create). */
   files: UploadFile[];
-  /**
-   * The API key that created the artifact, if any. It manages the artifact like the delete token,
-   * and /uploads and /complete then count against the key's rate limits (300 a minute per IP and per
-   * key) instead of the anonymous 30 a minute per IP that every other bearer gets.
-   */
-  apiKey?: string | null;
+  /** The credential that created the artifact. Anonymous artifacts use their delete token. */
+  auth?: ApiAuth;
   concurrency: number;
   onProgress?: (done: number, total: number) => void;
   /** Injected in tests. */
@@ -156,11 +152,11 @@ export function checkBatch(batch: unknown, where: string): asserts batch is Inst
 }
 
 /** The fields read from a create answer (batch_size must be at least 1, or batching never ends). */
-export function checkCreated(created: unknown): asserts created is CreateResponse {
+export function checkCreated(created: unknown, linked: boolean): asserts created is CreateResponse {
   const c = created as Partial<CreateResponse> | null | undefined;
   const invalid = () => CliError.local("bad_response", "The API's answer to create is incomplete.", EXIT.network);
   const upload = c?.upload;
-  if (typeof c?.artifact?.id !== "string" || typeof c.delete_token !== "string" || typeof upload?.complete_url !== "string") {
+  if (typeof c?.artifact?.id !== "string" || (!linked && typeof c.delete_token !== "string") || typeof upload?.complete_url !== "string") {
     throw invalid();
   }
   if (upload.protocol === "gateway-v1") {
@@ -204,14 +200,20 @@ const PROTOCOL_REFUSALS = new Map([
   ["gateway_file_too_large", 413],
 ]);
 
-export async function createArtifact(client: ApiClient, body: CreateBody, token: string | null): Promise<CreateResponse> {
+export async function createArtifact(client: ApiClient, body: CreateBody, auth: ApiAuth = {}): Promise<CreateResponse> {
+  const linked = Boolean(auth.installation);
   const create = async (request: CreateBody & { upload_protocol?: "gateway-v1" }) => {
     // Retries use the same serialized body and key. A different protocol creates a different artifact.
-    const created = await client.call<CreateResponse>("POST", "/v1/artifacts", { body: request, token, phase: "create", idempotencyKey: randomUUID() });
-    checkCreated(created);
+    const created = await client.call<CreateResponse>("POST", "/v1/artifacts", { ...auth, body: request, phase: "create", idempotencyKey: randomUUID() });
+    const { id, url } = created.artifact ?? {};
+    if (linked && typeof id === "string" && /^[a-z2-7]{26}$/.test(id) && typeof url === "string") {
+      await afterCreate(created, auth, () => checkCreated(created, true));
+    } else {
+      checkCreated(created, linked);
+    }
     return created;
   };
-  if (await offersGateway(client, body.files, token !== null)) {
+  if (await offersGateway(client, body.files, linked || Boolean(auth.token))) {
     try {
       return await create({ ...body, upload_protocol: "gateway-v1" });
     } catch (err) {
@@ -289,10 +291,6 @@ class PresignedUploader {
     }
   }
 
-  get #token(): string {
-    return manageToken(this.#s);
-  }
-
   /**
    * True when a file has no URL, or its URL aged to under the minimum life. A URL that was already
    * that short when issued (the server caps URLs at the end of the upload window) is used as it is:
@@ -308,7 +306,7 @@ class PresignedUploader {
     for (let i = 0; i < paths.length; i += size) {
       const r = await this.#s.client.call<{ upload: InstructionBatch }>("POST", this.#upload.uploads_url, {
         body: { paths: paths.slice(i, i + size) },
-        token: this.#token,
+        ...manageAuth(this.#s),
         phase: "publish",
       });
       checkBatch(r?.upload, "/uploads");
@@ -468,22 +466,26 @@ class GatewayUploader {
 }
 
 /**
- * Runs the steps after create; any failure carries the created artifact's id, URL and delete token,
+ * Runs the steps after create. A failure carries the artifact's id, URL and applicable recovery data,
  * because the artifact may exist (an answer can be lost after the server published it).
  */
-export async function afterCreate<T>(created: CreateResponse, step: () => Promise<T>): Promise<T> {
+export async function afterCreate<T>(created: CreateResponse, auth: ApiAuth, step: () => T | Promise<T>): Promise<T> {
   try {
     return await step();
   } catch (err) {
     const error = err instanceof CliError ? err : CliError.local("internal_error", `Unexpected error: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`, EXIT.internal);
-    error.artifact = { id: created.artifact.id, url: created.artifact.url, delete_token: created.delete_token, access_url: created.access_url ?? null };
+    const { id, url } = created.artifact;
+    error.artifact = auth.installation
+      ? { id, url: describeUrl(url) }
+      : { id, url, delete_token: created.delete_token, access_url: created.access_url ?? null };
     throw error;
   }
 }
 
-/** The credential for /uploads and /complete: the creating API key, else the delete token. */
-export function manageToken(session: Pick<PublishSession, "apiKey" | "created">): string {
-  return session.apiKey ?? session.created.delete_token;
+/** The credential for /uploads and /complete. */
+function manageAuth(session: PublishSession): ApiAuth {
+  if (session.auth?.installation || session.auth?.token) return session.auth;
+  return { token: session.created.delete_token };
 }
 
 /** Uploads every file and publishes the artifact; returns the published artifact. */
@@ -495,7 +497,7 @@ export async function uploadAndComplete(session: PublishSession): Promise<Author
   for (let call = 1; ; call++) {
     try {
       const r = await session.client.call<{ artifact: AuthorizedArtifact }>("POST", upload.complete_url, {
-        token: manageToken(session),
+        ...manageAuth(session),
         phase: "publish",
       });
       checkArtifact(r?.artifact, "complete");

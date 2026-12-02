@@ -25,9 +25,11 @@ instahost publish ./dist --json
 ## Commands
 
 ```text
-instahost share <file>    [--ttl 24h] [--access unlisted|public|private] [--name <filename>] [--content-type <type>]
-instahost publish <dir>   [--ttl 24h] [--access unlisted|public] [--include-dotfiles] [--concurrency 6] [--dry-run]
+instahost share <file>    [--ttl 24h] [--access unlisted|public|private] [--name <filename>] [--content-type <type>] [--require-account]
+instahost publish <dir>   [--ttl 24h] [--access unlisted|public] [--include-dotfiles] [--concurrency 6] [--dry-run] [--require-account]
 instahost delete <id|url> [--token <ihd_...>]
+instahost link            [--label <name>]
+instahost whoami
 ```
 
 ```sh
@@ -44,20 +46,38 @@ A site is a directory with `index.html` at its root. Its pages must use relative
 | Option | Commands | Meaning |
 |---|---|---|
 | `--json` | all | Print exactly one JSON document on stdout for every outcome, and nothing on stderr unless `--verbose`. |
-| `--api-key <key>` | all | Use this key (`ihk_...`) or set `INSTAHOST_API_KEY`. Create a self-serve account key for uploads lasting up to 90 days. [InstaHost Console](https://console.instahost.dev/) |
+| `--api-key <key>` | all | Use this key (`ihk_...`) or set `INSTAHOST_API_KEY`. `link` always signs with the installation key. Create a self-serve account key for uploads lasting up to 90 days. [InstaHost Console](https://console.instahost.dev/) |
 | `--verbose` | all | Diagnostics on stderr, with tokens and URL signatures masked. |
 | `--help`, `-h` | all | Usage. With `--json`: `{"ok": true, "help": "..."}`. |
 | `--version` | all | The CLI version. With `--json`: `{"ok": true, "version": "..."}`. |
-| `--ttl <lifetime>` | share, publish | A duration such as `30m`, `24h`, `7d` or a number of seconds. Defaults to 24 hours. Anonymous uploads can last up to 7 days and account-key uploads up to 90 days. `never` requires an operator key and enabled persistence. |
+| `--ttl <lifetime>` | share, publish | A duration such as `30m`, `24h`, `7d` or a number of seconds. Defaults to 24 hours. Anonymous uploads can last up to 7 days. Linked installations and account keys allow up to 90 days. `never` requires an operator key and enabled persistence. |
 | `--access <mode>` | share, publish | `unlisted` (default), `public`, or `private` (share only). |
 | `--name <filename>` | share | The name to share the file under (no `/`); the default is the file's own name. |
 | `--content-type <type>` | share | Declare the media type instead of deriving it from the extension. |
 | `--include-dotfiles` | publish | Also publish dot-prefixed files and directories. Credentials, VCS data and OS metadata stay excluded. |
 | `--concurrency <n>` | publish | Parallel uploads, 1 to 16 (default 6). |
 | `--dry-run` | publish | Show which files would be published and which skipped, without contacting InstaHost. |
+| `--require-account` | share, publish | Require an approved installation or an account API key before uploading. |
 | `--token <ihd_...>` | delete | The artifact's delete token. |
+| `--label <name>` | link | The installation name shown in the console. Defaults to the hostname. |
 
-An option given to a command it does not belong to is a usage error. `delete` takes an artifact id or any of its URLs. Its credential is the first of `--token`, `--api-key`, `INSTAHOST_DELETE_TOKEN` and `INSTAHOST_API_KEY`; the environment keeps the token out of the process list.
+An option given to a command it does not belong to is a usage error. `delete` takes an artifact id or any of its URLs. It uses the first available credential in this order: `--token`, `--api-key`, `INSTAHOST_DELETE_TOKEN`, `INSTAHOST_API_KEY`, then the installation's active approval. Use the environment to keep a token out of the process list.
+
+## Link an installation
+
+```sh
+npx -y @instahost/cli link --label "Reporting workspace" --json
+npx -y @instahost/cli whoami --json
+npx -y @instahost/cli share ./report.pdf --access private --require-account --json
+```
+
+`link` creates or reuses the installation key and returns `approval_url`, `comparison_code`, and `expires_at`. Open the full approval URL privately, sign in, and confirm that the installation name and eight-character code match. The link expires after ten minutes. The CLI exits while you approve in the browser. Run `link` again if the approval link expired or the installation was revoked.
+
+`whoami --json` returns `ok` and a `kind` of `anonymous`, `unlinked`, `installation`, `account_key`, or `operator_key`. An approved installation also returns `grant_id`. Once approved, `share` and `publish` use the installation for future uploads. An explicit API key takes precedence. An installation without active approval stops the upload and tells you how to recover.
+
+The key is stored on a POSIX filesystem under `$XDG_CONFIG_HOME/instahost` when `XDG_CONFIG_HOME` is absolute, or `~/.config/instahost` by default. The directory has mode `0700` and the key has mode `0600`. Workspaces using the same credential store share an installation. A workspace with its own store needs its own approval.
+
+You can list and revoke installations in the console. A new approval covers future uploads. Use the console to manage artifacts from an earlier approval after revoking it. To add an earlier anonymous upload to the account, use the artifact's own claim link. [InstaHost Console](https://console.instahost.dev/)
 
 ## Access and lifetimes
 
@@ -83,7 +103,7 @@ Detection is by name only: the CLI does not read file contents to find secrets. 
 npx -y @instahost/cli publish ./dist --dry-run --json
 ```
 
-The preview runs every local check that `publish` runs: the options, the API key's format and the file checks, including `--include-dotfiles` if set. It then stops without contacting InstaHost, so it cannot create an artifact or confirm server-side limits, quotas or that the API key is accepted. Without `--json`, it prints included paths and sizes to stdout, and skips and warnings to stderr. With `--json`, it prints one document:
+The preview checks the options, the API key's format and the files, including `--include-dotfiles` if set. It runs locally. Account approval, server limits and quotas are checked during the upload. Without `--json`, it prints included paths and sizes to stdout, and skips and warnings to stderr. With `--json`, it prints one document.
 
 ```json
 {"ok": true, "dry_run": true, "type": "site", "files": [{"path": "index.html", "size": 42}],
@@ -105,7 +125,13 @@ Without `--json`, stdout shows the content URL, any private access or claim link
  "warnings": []}
 ```
 
-`access_url` opens a private file for a recipient. `claim_url` lets the publisher add the upload to their account. It appears on success as **Claim (private)** in the terminal. Keyed uploads and older servers omit it. Give the full claim link only to the publisher through a private channel. Open it before the upload expires, sign in and select **Claim artifact** in the same browser tab.
+`access_url` contains the credential that opens a private file. Give it to the intended recipient through a private channel and keep it out of shared logs and public posts. `claim_url` lets the publisher add an anonymous upload to their account. It appears as **Claim (private)** in the terminal. Give the full claim link only to the publisher through a private channel. Open it before the upload expires, sign in and select **Claim artifact** in the same browser tab.
+
+Linked uploads omit `delete_token` and `claim_url`. To delete a linked upload, run the following from the installation with the approval that created it, or delete it in the console.
+
+```sh
+npx -y @instahost/cli delete <id or URL> --json
+```
 
 `delete` prints `{"ok": true, "id": "...", "status": "deleted", "deleted_at": "..."}`. Every failure prints one document:
 
@@ -117,7 +143,7 @@ Without `--json`, stdout shows the content URL, any private access or claim link
 
 `error.fix` says what to do next. When the CLI recognises the API's advice, it rewrites it in CLI terms. It names the CLI's own options and environment variables and states values such as the longest `--ttl` or a quota reset time. For a request the API could not read, it says to try the latest CLI. Most other API advice is passed through as the API wrote it and can name HTTP fields. Values it refers to, such as paths, appear in `error.details` when available. API errors can also include an `error.docs` link to the relevant entry. Human output shows the fix and docs link when available. [API error reference](https://instahost.dev/docs/api/#errors)
 
-When a failure happens after the artifact was created, `error.details.artifact` holds `{id, url, delete_token, access_url}`. Use the delete token to remove the artifact.
+When a failure happens after the artifact was created, `error.details.artifact` identifies it. For a linked upload it holds `{id, url}`. Run `delete` with the id from the installation and approval that created it, or use the console if that approval is inactive. For other uploads the details also include `delete_token` and `access_url`. Use the delete token for cleanup and keep the recovery output private.
 
 ## Exit codes
 
@@ -127,7 +153,7 @@ When a failure happens after the artifact was created, `error.details.artifact` 
 | 1 | Internal error in the CLI (`internal_error`, `cli_load_failed`). |
 | 2 | Usage: unknown command or option, bad value, missing credential, unsupported Node.js version. |
 | 3 | Local input refused: missing file, not a file or directory, symbolic link, credential-like name, invalid or duplicate path, no `index.html`, empty directory, or over 10,000 files, all before any request; or a file that changed or became unreadable during the upload, after create (with `error.details.artifact`). |
-| 4 | Authentication or authorization: HTTP 401 or 403. |
+| 4 | Authentication or authorization. Includes HTTP 401 or 403, missing account approval and unusable installation credentials. |
 | 5 | Rejected by the server: 400, 413, 415, 422 and other 4xx not listed here. |
 | 6 | Rate limited or over quota: HTTP 429. `error.details.retry_after_seconds` carries `Retry-After`. |
 | 7 | Network or server failure: 5xx, connection errors, storage refusing an upload after retries, a malformed answer, or an unsafe URL from the server. |
@@ -140,6 +166,7 @@ When a failure happens after the artifact was created, `error.details.artifact` 
 - API calls retry up to 3 times on network errors, 502, 503 and 504, and on 429 `rate_limited` after `Retry-After` (up to 60 s).
 - `share` and `publish` send the same key and body on every attempt to create an artifact. A retry within the replay window can recover the original response. Create also retries on 500 and can retry a quota refusal after a network error or 5xx. When every request times out, a create can take about two minutes to report failure. [Retrying a create](https://instahost.dev/docs/api/#retry-create)
 - Credentials are sent only to the API origin. Upload URLs must be `https`, and the API's own follow-up URLs must be on its origin. Redirects are refused.
+- Linked API requests use a fresh signature on every attempt. Storage uploads use their own upload instructions.
 
 ## Programmatic use
 

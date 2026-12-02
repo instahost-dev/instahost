@@ -1,7 +1,7 @@
 // An in-process fake of the InstaHost API and of R2's S3 endpoint, for full share and publish
 // flows. Two servers on two ports, so tests can prove that credentials never reach the storage origin. Faults are injected
 // per request through hooks.
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createPublicKey, randomBytes, randomUUID, verify } from "node:crypto";
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -28,6 +28,8 @@ export interface FakeArtifact {
   deleteToken: string;
   claimToken: string | null;
   ownerKey: string | null;
+  grantId?: string;
+  accessToken?: string;
   status: "pending" | "published" | "failed" | "deleted";
   files: FakeFile[];
   completeCalls: number;
@@ -52,6 +54,7 @@ export interface FakeOptions {
   /** Upload URL base (defaults to the fake S3 server). */
   uploadBase?: string;
   apiKeys?: string[];
+  accountKeys?: string[];
   /** Older servers omit the anonymous claim link. */
   claimLinks?: boolean;
   gateway?: {
@@ -66,6 +69,8 @@ export interface FakeOptions {
   /** A create hook can return "drop-after-create" to store the artifact and lose its response. */
   hooks?: {
     limits?: Hook;
+    link?: Hook;
+    whoami?: Hook;
     create?: Hook<"drop-after-create" | "malformed-after-create">;
     uploads?: Hook;
     complete?: Hook;
@@ -87,12 +92,30 @@ export interface Fake {
   objects: Map<string, Buffer>;
   /** Highest number of PUTs in flight at once. */
   maxConcurrentPuts: number;
+  links: Map<string, { publicKey: string; label: string; expiresAt: number }>;
+  approve(approvalUrl: string): string | undefined;
+  revoke(grantId: string): void;
   stop(): Promise<void>;
 }
 
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 const newId = () => Array.from(randomBytes(26), (b) => BASE32[b & 31]).join("");
 const token = (prefix: string) => `${prefix}_${randomBytes(32).toString("base64url")}`;
+
+/** Verify the wire format independently of the CLI signer. */
+function installationSignature(request: RecordedRequest, apiUrl: string): { publicKey: string; grant: string; nonce: string } | null {
+  const header = request.headers.authorization ?? "";
+  const match = /^InstaHost ([\w-]{43})\.(\d+)\.([\w-]{22})\.(-|[\da-f-]{36})\.([\w-]{86})$/.exec(String(header));
+  if (!match || Math.abs(Number(match[2]) - Math.floor(Date.now() / 1000)) > 60) return null;
+  const [, publicKey, time, nonce, grant, sig] = match as string[];
+  const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: publicKey }, format: "jwk" });
+  const text = Buffer.from([
+    "instahost-installation-v1", request.method, apiUrl + request.path, time, nonce, grant,
+    request.headers["idempotency-key"] ?? "", createHash("sha256").update(request.body).digest("hex"),
+  ].join("\n"));
+  if (!verify(null, text, key, Buffer.from(sig!, "base64url"))) return null;
+  return { publicKey: publicKey!, grant: grant!, nonce: nonce! };
+}
 
 async function readBody(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -117,6 +140,8 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
   const maxIssues = options.maxIssues ?? 3;
   const hooks = options.hooks ?? {};
   const creates = new Map<string, Record<string, unknown>>();
+  const grants = new Map<string, string>();
+  const nonces = new Set<string>();
   const attempts = new Map<string, number>();
   const attempt = (key: string) => {
     const n = (attempts.get(key) ?? 0) + 1;
@@ -132,6 +157,19 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
     artifacts: new Map(),
     objects: new Map(),
     maxConcurrentPuts: 0,
+    links: new Map(),
+    approve: (approvalUrl) => {
+      const challenge = new URL(approvalUrl).hash.slice(1);
+      const pending = fake.links.get(challenge);
+      if (!pending || pending.expiresAt <= Date.now()) return;
+      fake.links.delete(challenge);
+      const grantId = grants.get(pending.publicKey) ?? randomUUID();
+      grants.set(pending.publicKey, grantId);
+      return grantId;
+    },
+    revoke: (grantId) => {
+      for (const [key, grant] of grants) if (grant === grantId) grants.delete(key);
+    },
     stop: async () => {},
   };
 
@@ -160,7 +198,8 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
     type: a.type,
     access: a.access,
     status: a.status,
-    url: a.type === "file" ? `http://files.localhost:9/${a.id}/${encodeURIComponent(a.files[0]?.path ?? "")}` : `http://sites.localhost:9/${a.id}/`,
+    url: a.grantId && a.type === "file" ? `${fake.apiUrl}/${a.id}/${encodeURIComponent(a.files[0]?.path ?? "")}`
+      : a.type === "file" ? `http://files.localhost:9/${a.id}/${encodeURIComponent(a.files[0]?.path ?? "")}` : `http://sites.localhost:9/${a.id}/`,
     created_at: "2026-11-21T00:00:00Z",
     expires_at: a.expiresAt,
     published_at: a.status === "published" ? "2026-11-21T00:00:01Z" : null,
@@ -180,8 +219,13 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
     const url = new URL(req.url ?? "/", "http://x");
     const parts = url.pathname.split("/").filter(Boolean); // v1 artifacts <id> <action>
     const auth = /^Bearer (.+)$/.exec(String(req.headers.authorization ?? ""))?.[1] ?? null;
+    const signature = installationSignature(rec, fake.apiUrl);
     const artifact = parts[2] ? fake.artifacts.get(parts[2]) : undefined;
-    const manages = (a: FakeArtifact) => auth !== null && (auth === a.deleteToken || (a.ownerKey !== null && auth === a.ownerKey));
+    const manages = (a: FakeArtifact) => a.grantId
+      ? signature?.grant === a.grantId
+      : auth !== null && (auth === a.deleteToken || (a.ownerKey !== null && auth === a.ownerKey));
+    const accountKey = auth !== null && [...(options.accountKeys ?? []), ...(options.gateway?.accountKeys ?? [])].includes(auth);
+    const operatorKey = auth !== null && (options.apiKeys ?? []).includes(auth);
     const respond = (out: HookResult | undefined) => {
       if (out === "drop") {
         req.socket.destroy();
@@ -201,6 +245,39 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
     };
     const run = (hook: Hook | undefined, name: string) => respond(hook?.(rec, { artifact, attempt: attempt(`${name}:${parts[2] ?? ""}`) }));
 
+    if (String(req.headers.authorization ?? "").startsWith("InstaHost ")) {
+      if (!signature || nonces.has(signature.nonce)) return send(res, 401, apiError("invalid_installation_signature", "Invalid signature."));
+      nonces.add(signature.nonce);
+    }
+    if (req.method === "POST" && url.pathname === "/v1/link") {
+      if (signature?.grant !== "-") return send(res, 401, apiError("invalid_installation_signature", "An installation signature is required."));
+      if (run(hooks.link, "link")) return;
+      const { label } = JSON.parse(body.toString("utf8")) as { label: string };
+      const challenge = randomBytes(32).toString("base64url");
+      const expiresAt = Date.now() + 600_000;
+      fake.links.set(challenge, { publicKey: signature.publicKey, label, expiresAt });
+      return send(res, 200, { approval_url: `${fake.apiUrl}/link/#${challenge}`, comparison_code: "ABCDEFG2", expires_at: new Date(expiresAt).toISOString() });
+    }
+    if (req.method === "GET" && url.pathname === "/v1/whoami") {
+      if (run(hooks.whoami, "whoami")) return;
+      if (signature?.grant === "-") {
+        const grant = grants.get(signature.publicKey);
+        return send(res, 200, grant ? { kind: "installation", grant_id: grant } : { kind: "unlinked" });
+      }
+      if (accountKey) return send(res, 200, { kind: "account_key" });
+      if (operatorKey) return send(res, 200, { kind: "operator_key" });
+      if (req.headers.authorization) return send(res, 401, apiError("invalid_api_key", "Unknown credential."));
+      return send(res, 200, { kind: "anonymous" });
+    }
+    if (signature && grants.get(signature.publicKey) !== signature.grant) {
+      return send(res, 401, apiError("invalid_installation_grant", "The installation approval is inactive."));
+    }
+    if (req.method === "GET" && parts.length === 2 && /^[a-z2-7]{26}$/.test(parts[0] ?? "")) {
+      const shared = fake.artifacts.get(parts[0] ?? "");
+      const object = shared && fake.objects.get(`t/${shared.id}/0`);
+      if (!object || shared.status !== "published" || url.searchParams.get("token") !== shared.accessToken) return send(res, 404, apiError("not_found", "No such file."));
+      return res.writeHead(200, { "content-type": "application/octet-stream" }).end(object);
+    }
     if (req.method === "GET" && url.pathname === "/v1/limits") {
       if (run(hooks.limits, "limits")) return;
       const limits = options.gateway?.limits;
@@ -210,17 +287,16 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
       const hook = hooks.create?.(rec, { attempt: attempt("create:") });
       if (hook !== "drop-after-create" && hook !== "malformed-after-create" && respond(hook)) return;
       if (req.headers["content-type"] !== "application/json") return send(res, 415, apiError("unsupported_media_type", "json please"));
-      const accountKey = auth !== null && (options.gateway?.accountKeys ?? []).includes(auth);
-      if (auth !== null && !(options.apiKeys ?? []).includes(auth) && !accountKey) {
+      if (auth !== null && !operatorKey && !accountKey) {
         return send(res, 401, apiError("invalid_api_key", "The API key is malformed, unknown or revoked."));
       }
       const manifest = body.toString("utf8");
       const key = req.headers["idempotency-key"];
-      const replayKey = key ? JSON.stringify([auth, key, manifest]) : null;
+      const replayKey = key ? JSON.stringify([signature?.grant ?? auth, key, manifest]) : null;
       const replay = replayKey ? creates.get(replayKey) : undefined;
       if (replay) return send(res, 201, replay, { "idempotent-replayed": "true" });
       const input = JSON.parse(manifest) as { type: "file" | "site"; access?: string; ttl_seconds?: number; persistent?: boolean; files: FakeFile[]; upload_protocol?: string };
-      if (input.persistent && auth === null) {
+      if (input.persistent && !operatorKey) {
         return send(res, 403, apiError("persistent_requires_api_key", "Persistent artifacts need an API key.", undefined,
           "Send an API key as `Authorization: Bearer ihk_…`, or drop `persistent` and set `ttl_seconds`."));
       }
@@ -241,8 +317,9 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
         type: input.type,
         access: input.access ?? "unlisted",
         deleteToken: token("ihd"),
-        claimToken: auth === null && options.claimLinks !== false ? token("ihc") : null,
+        claimToken: !signature && auth === null && options.claimLinks !== false ? token("ihc") : null,
         ownerKey: auth,
+        grantId: signature?.grant,
         status: "pending",
         files: input.files.map((f) => ({ ...f, issued: 0 })),
         completeCalls: 0,
@@ -253,7 +330,7 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
       const completeUrl = `${origin()}/v1/artifacts/${a.id}/complete`;
       const out: Record<string, unknown> = {
         artifact: view(a),
-        delete_token: a.deleteToken,
+        ...(signature ? {} : { delete_token: a.deleteToken }),
       };
       if (a.claimToken) out.claim_url = `https://console.example.test/claim/${a.id}#${a.claimToken}`;
       if (gateway) {
@@ -272,18 +349,20 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
       }
       if (a.access === "private") {
         const at = token("iha");
+        a.accessToken = at;
         out.access_token = at;
         out.access_url = `${view(a).url}?token=${at}`;
       }
       if (replayKey) creates.set(replayKey, out);
       if (hook === "drop-after-create") return void req.socket.destroy();
-      if (hook === "malformed-after-create") return send(res, 201, { artifact: view(a), delete_token: a.deleteToken });
+      if (hook === "malformed-after-create") return send(res, 201, { artifact: view(a), ...(signature ? {} : { delete_token: a.deleteToken }) });
       return send(res, 201, out);
     }
     if (!artifact) return send(res, 404, apiError("not_found", "No such artifact."));
     if (req.method === "PUT" && parts[1] === "upload-gateway" && parts[3] === "files") {
       const gateway = artifact.gateway;
       if (!gateway || auth !== gateway.credential) return send(res, 403, apiError("forbidden", "An upload credential is required."));
+      if (artifact.grantId && ![...grants.values()].includes(artifact.grantId)) return send(res, 401, apiError("invalid_installation_grant", "The installation approval is inactive."));
       if (Date.now() >= gateway.until || artifact.status !== "pending") return send(res, 410, apiError("upload_ended", "The upload window has closed."));
       const file = artifact.files[Number(parts[4])];
       if (!file) return send(res, 404, apiError("not_found", "No such manifest index."));
@@ -307,7 +386,7 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
         inFlight--;
       }
     }
-    if (!manages(artifact)) return send(res, auth ? 403 : 401, apiError(auth ? "forbidden" : "unauthorized", "This credential cannot manage this artifact."));
+    if (!manages(artifact)) return send(res, auth || signature ? 403 : 401, apiError(auth || signature ? "forbidden" : "unauthorized", "This credential cannot manage this artifact."));
 
     if (req.method === "POST" && parts[3] === "uploads") {
       if (artifact.gateway) return send(res, 409, apiError("upload_protocol_unavailable", "This artifact uses the gateway."));

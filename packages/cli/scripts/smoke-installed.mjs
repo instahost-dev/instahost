@@ -7,7 +7,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 
@@ -87,6 +87,14 @@ try {
   const v = await exec(bin, ["--version"], { cwd: project });
   check("instahost --version", v.code === 0 && v.stdout === `${version}\n` && v.stderr === "", JSON.stringify(v));
 
+  const testArgs = ["--json", "--api-url", fake.apiUrl];
+  const config = join(env.HOME, ".config", "instahost");
+  await mkdir(config, { recursive: true });
+  await chmod(config, 0o755);
+  const anonymous = await exec(bin, ["whoami", ...testArgs], { cwd: project });
+  check("installed whoami is anonymous with an existing mode-0755 configuration directory", anonymous.code === 0 &&
+    anonymous.stderr === "" && single(anonymous.stdout)?.kind === "anonymous", JSON.stringify(anonymous));
+
   const report = randomBytes(6 * 1024 * 1024);
   await writeFile(join(project, "report.bin"), report);
   const share = await exec(bin, ["share", "report.bin", "--ttl", "1h", "--json", "--api-url", fake.apiUrl], { cwd: project });
@@ -135,6 +143,31 @@ try {
   check("a lost create answer replays and publishes one artifact", replay.code === 0 && single(replay.stdout)?.ok === true &&
     replay.stderr.includes("(replayed)") && fake.artifacts.size === beforeReplay + 1 &&
     [...fake.objects.values()].some((b) => b.toString("utf8") === "create replay\n"), JSON.stringify(replay));
+
+  await chmod(config, 0o700);
+  const links = await Promise.all(["Reporting A", "Reporting B"].map((label) =>
+    exec(bin, ["link", "--label", label, ...testArgs], { cwd: project })));
+  const approval = single(links[0]?.stdout ?? "");
+  check("concurrent installed link commands reuse a key", links.every((link) => link.code === 0 && link.stderr === "") &&
+    typeof approval?.approval_url === "string" && new Set([...fake.links.values()].map((entry) => entry.publicKey)).size === 1);
+  const pending = await exec(bin, ["whoami", ...testArgs], { cwd: project });
+  check("installed whoami reports pending approval", pending.code === 0 && single(pending.stdout)?.kind === "unlinked");
+  const grant = approval?.approval_url && fake.approve(approval.approval_url);
+  const linkedIdentity = await exec(bin, ["whoami", ...testArgs], { cwd: project });
+  check("installed whoami reports the approved grant", Boolean(grant) && linkedIdentity.code === 0 &&
+    single(linkedIdentity.stdout)?.kind === "installation" && single(linkedIdentity.stdout)?.grant_id === grant);
+  const linkedShare = await exec(bin, ["share", "report.bin", "--require-account", "--access", "private", ...testArgs], { cwd: project });
+  const linkedFile = single(linkedShare.stdout);
+  const download = linkedFile?.access_url ? await fetch(linkedFile.access_url) : null;
+  check("installed linked share returns a working private access URL", linkedShare.code === 0 && linkedShare.stderr === "" &&
+    linkedFile?.delete_token === undefined && linkedFile?.claim_url === undefined && download?.status === 200 &&
+    md5(Buffer.from(await download.arrayBuffer())) === md5(report));
+  const linkedPublish = await exec(bin, ["publish", "site", "--require-account", ...testArgs], { cwd: project });
+  const linkedSite = single(linkedPublish.stdout);
+  check("installed publish reuses the approval", linkedPublish.code === 0 && linkedSite?.ok === true &&
+    linkedSite.delete_token === undefined && fake.artifacts.get(linkedSite.id)?.grantId === grant);
+  const linkedDelete = await exec(bin, ["delete", String(linkedFile?.id), ...testArgs], { cwd: project });
+  check("installed delete uses the creating grant", linkedDelete.code === 0 && single(linkedDelete.stdout)?.status === "deleted");
 
   const npxDir = join(tmp, "npx");
   await mkdir(npxDir);

@@ -72,17 +72,18 @@ export async function previewPublish(options: SiteOptions): Promise<PublishPrevi
 
 export async function publish(ctx: CommandContext, options: PublishOptions): Promise<PublishedDocument> {
   const walked = await prepareSite(options);
+  const auth = await ctx.uploadAuth();
   const created = await createArtifact(ctx.client, {
     type: "site",
     access: options.access,
     ...lifetimeFields(options.lifetime),
     files: walked.files.map((f) => ({ path: f.path, size: f.size, md5: f.md5 })),
-  }, ctx.apiKey);
-  const artifact = await afterCreate(created, () =>
+  }, auth);
+  const artifact = await afterCreate(created, auth, () =>
     uploadAndComplete({
       client: ctx.client,
       created,
-      apiKey: ctx.apiKey,
+      auth,
       files: walked.files,
       concurrency: options.concurrency,
       onProgress: ctx.onProgress,
@@ -97,10 +98,10 @@ export async function publish(ctx: CommandContext, options: PublishOptions): Pro
     access: artifact.access,
     url: artifact.url,
     expires_at: artifact.expires_at,
-    delete_token: created.delete_token,
+    ...(auth.installation ? {} : { delete_token: created.delete_token }),
     access_token: null,
     access_url: null,
-    ...(typeof created.claim_url === "string" && created.claim_url ? { claim_url: created.claim_url } : {}),
+    ...(!auth.installation && typeof created.claim_url === "string" && created.claim_url ? { claim_url: created.claim_url } : {}),
     file_count: artifact.file_count,
     total_bytes: artifact.total_bytes,
     skipped: walked.skipped,
