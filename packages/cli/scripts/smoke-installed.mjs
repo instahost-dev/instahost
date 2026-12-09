@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Installs a packed tarball into an empty project with this Node's npm, then runs the installed
 // bin the way users do: --version, then share, publish and delete against the in-process fake API
-// and fake S3, with multi-megabyte files. Checks actionable errors and replay of a lost create.
+// and fake S3, with multi-megabyte files. Checks actionable errors, replay of a lost create and a
+// share card.
 // Also runs the tarball through npm exec (what npx -y does). Needs the compiled tests (build/test/).
 //   node scripts/smoke-installed.mjs <instahost-cli-X.Y.Z.tgz>
 import { spawn } from "node:child_process";
@@ -66,7 +67,7 @@ function single(stdout) {
 }
 
 let loseNextCreate = false;
-const fake = await startFake({ hooks: { create: () => {
+const fake = await startFake({ cards: true, hooks: { create: () => {
   if (!loseNextCreate) return null;
   loseNextCreate = false;
   return "drop-after-create";
@@ -118,6 +119,19 @@ try {
   check("publish includes the anonymous claim link", typeof published?.claim_url === "string" && published.claim_url.endsWith(`#${fake.artifacts.get(published.id)?.claimToken}`));
   check("publish a site with a 3 MiB asset (--json): exit 0, one document, empty stderr", publish.code === 0 && publish.stderr === "" && published?.ok === true && published.type === "site" && published.file_count === 3, JSON.stringify(publish));
   check("the fake storage received the site's asset", [...fake.objects.values()].some((b) => md5(b) === md5(blob)));
+
+  const cardSite = join(project, "card-site");
+  await mkdir(cardSite, { recursive: true });
+  await writeFile(join(cardSite, "index.html"), "<!doctype html><canvas></canvas>\n");
+  // A PNG signature and IHDR chunk for 640x480: the CLI reads the card size from it.
+  await writeFile(join(cardSite, "poster.png"), Buffer.from("89504e470d0a1a0a0000000d4948445200000280000001e00806000000000000", "hex"));
+  const carded = await exec(bin, ["publish", "card-site", "--card-image", "card-site/poster.png", "--card-title", "Smoke card", "--json", "--api-url", fake.apiUrl], { cwd: project });
+  const cardDoc = single(carded.stdout);
+  const storedCard = cardDoc?.id ? fake.artifacts.get(cardDoc.id)?.card : undefined;
+  check("publish with a share card: card_url next to url and the card in the create request", carded.code === 0 && carded.stderr === "" &&
+    cardDoc?.card_url === `${cardDoc?.url}share` && storedCard?.image === "poster.png" && storedCard.width === 640 && storedCard.height === 480, JSON.stringify(carded));
+  const cardsExport = await exec(process.execPath, ["--input-type=module", "-e", 'const { validateCard } = await import("@instahost/cli/cards"); console.log(typeof validateCard);'], { cwd: project });
+  check("the installed package exports the card rules", cardsExport.code === 0 && cardsExport.stdout === "function\n", JSON.stringify(cardsExport));
 
   const human = await exec(bin, ["share", "report.bin", "--api-url", fake.apiUrl], { cwd: project });
   check("share without --json: URL on stdout, empty stderr", human.code === 0 && /^URL {6}\S+/m.test(human.stdout) && human.stderr === "", JSON.stringify(human));

@@ -26,7 +26,7 @@ instahost publish ./dist --json
 
 ```text
 instahost share <file>    [--ttl 24h] [--access unlisted|public|private] [--name <filename>] [--content-type <type>] [--require-account]
-instahost publish <dir>   [--ttl 24h] [--access unlisted|public] [--include-dotfiles] [--concurrency 6] [--dry-run] [--require-account]
+instahost publish <dir>   [--ttl 24h] [--access unlisted|public] [--include-dotfiles] [--concurrency 6] [--dry-run] [--require-account] [--card-image <path> --card-title <text> [--card-description <text>] [--card-alt <text>] [--card-player <path>] [--card-size <W>x<H>]]
 instahost delete <id|url> [--token <ihd_...>]
 instahost link            [--label <name>]
 instahost whoami
@@ -58,6 +58,12 @@ A site is a directory with `index.html` at its root. Its pages must use relative
 | `--concurrency <n>` | publish | Parallel uploads, 1 to 16 (default 6). |
 | `--dry-run` | publish | Show which files would be published and which skipped, without contacting InstaHost. |
 | `--require-account` | share, publish | Require an approved installation or an account API key before uploading. |
+| `--card-image <path>` | publish | The poster of a [share card](#share-cards): a published PNG, JPEG, WebP or GIF file of at most 5 MiB. Needs `--card-title`. |
+| `--card-title <text>` | publish | The share card's title, 1 to 70 characters. Needs `--card-image`. |
+| `--card-description <text>` | publish | The share card's description, 1 to 200 characters. |
+| `--card-alt <text>` | publish | The poster's alt text, 1 to 420 characters. |
+| `--card-player <path>` | publish | The published HTML page the card plays. Defaults to the site root. |
+| `--card-size <W>x<H>` | publish | The player size the card advertises, each side 1 to 4096 pixels. Defaults to the poster's pixel size. |
 | `--token <ihd_...>` | delete | The artifact's delete token. |
 | `--label <name>` | link | The installation name shown in the console. Defaults to the hostname. |
 
@@ -105,18 +111,54 @@ Detection is by name only: the CLI does not read file contents to find secrets. 
 npx -y @instahost/cli publish ./dist --dry-run --json
 ```
 
-The preview checks the options, the API key's format and the files, including `--include-dotfiles` if set. It runs locally. Account approval, server limits and quotas are checked during the upload. Without `--json`, it prints included paths and sizes to stdout, and skips and warnings to stderr. With `--json`, it prints one document.
+The preview checks the options, the API key's format, the files and any share card, including `--include-dotfiles` if set. It runs locally. Account approval, server limits and quotas are checked during the upload. Without `--json`, it prints included paths and sizes to stdout, and skips and warnings to stderr. With `--json`, it prints one document.
 
 ```json
 {"ok": true, "dry_run": true, "type": "site", "files": [{"path": "index.html", "size": 42}],
  "file_count": 1, "total_bytes": 42, "skipped": [{"path": ".env", "reason": "sensitive"}], "warnings": []}
 ```
 
-Paths are relative to the site root and sizes are in bytes. Warnings can flag root-absolute URLs that may break if the published site is served under a path. Local failures use the usual error document and exit code.
+Paths are relative to the site root and sizes are in bytes. Warnings can flag root-absolute URLs that may break if the published site is served under a path. With [share card](#share-cards) options, the preview also shows the `card` it would request. Local failures use the usual error document and exit code.
+
+## Share cards
+
+```sh
+npx -y @instahost/cli publish ./dist --card-image poster.png --card-title "A cube, in motion" --json
+```
+
+`--card-image` and `--card-title` ask the service for a share card: a page at `<site URL>share` with Open Graph and X player card tags, generated from the card's fields. Link previews can show its poster, title and description, and X can play the site in the card. Post `card_url` rather than `url` to show the card. The card has the site's lifetime, access and delete token, and is deleted with the site.
+
+- `--card-image` names the poster: a `.png`, `.jpg`, `.jpeg`, `.webp` or `.gif` file of at most 5 MiB. The CLI does not make it, so capture it before publishing.
+- `--card-player` names the HTML page the card plays. It defaults to the site root. The page should work on its own and inside a frame.
+- `--card-size <W>x<H>` is the player size the card advertises, each side from 1 to 4096 pixels. Without it, the CLI reads the poster's pixel size from its PNG, JPEG, WebP or GIF header.
+- `--card-title` (1 to 70 characters), `--card-description` (1 to 200) and `--card-alt` (the poster's alt text, 1 to 420) take text without control, line-break or invisible characters.
+- `--card-image` and `--card-player` name published files, by their path inside the directory (`poster.png`) or from the current directory (`dist/poster.png`). Skipped files, such as dotfiles, cannot be used.
+- A site with a card cannot hold a file at `share` or under `share/`.
+
+The CLI checks the card with the service's own rules before uploading anything. A card option without both `--card-image` and `--card-title`, or a malformed `--card-size`, is a usage error (exit 2). A card that breaks a rule, names no published file or has a poster size the CLI cannot read is refused with exit 3, and `error.details` names the card field, option or file. With `--dry-run`, the preview shows the card it would request, with its text in Unicode NFC:
+
+```json
+{"ok": true, "dry_run": true, "type": "site", "files": [{"path": "index.html", "size": 42}, {"path": "poster.png", "size": 48211}],
+ "file_count": 2, "total_bytes": 48253,
+ "card": {"title": "A cube, in motion", "image": "poster.png", "width": 640, "height": 480},
+ "skipped": [], "warnings": []}
+```
+
+A published site with a card adds `card_url` next to `url` in JSON, and a `Card` line in human output:
+
+```json
+{"ok": true, "id": "...", "type": "site", "access": "unlisted", "url": "https://<id>.instahost.cloud/",
+ "card_url": "https://<id>.instahost.cloud/share",
+ "expires_at": "2026-11-29T10:00:00Z", "delete_token": "ihd_...", "access_token": null, "access_url": null,
+ "claim_url": "https://console.instahost.dev/claim/<id>#<one-time-token>",
+ "file_count": 2, "total_bytes": 48253, "skipped": [], "warnings": []}
+```
+
+A service without share cards refuses the request with `invalid_request` and `error.details.field` set to `card` (exit 5). Publish without the card options there.
 
 ## Output
 
-Without `--json`, stdout shows the content URL, any private access or claim link, the expiry and the delete command. Skipped files, warnings and errors go to stderr. An anonymous `share` or `publish` with `--json` can return the following document.
+Without `--json`, stdout shows the content URL, any share card link, any private access or claim link, the expiry and the delete command. Skipped files, warnings and errors go to stderr. An anonymous `share` or `publish` with `--json` can return the following document.
 
 ```json
 {"ok": true, "id": "...", "type": "site", "access": "unlisted", "url": "https://<id>.instahost.cloud/",
@@ -154,7 +196,7 @@ When a failure happens after the artifact was created, `error.details.artifact` 
 | 0 | Success. |
 | 1 | Internal error in the CLI (`internal_error`, `cli_load_failed`). |
 | 2 | Usage: unknown command or option, bad value, missing credential, unsupported Node.js version. |
-| 3 | Local input refused: missing file, not a file or directory, symbolic link, credential-like name, invalid or duplicate path, no `index.html`, empty directory, or over 10,000 files, all before any request; or a file that changed or became unreadable during the upload, after create (with `error.details.artifact`). |
+| 3 | Local input refused: missing file, not a file or directory, symbolic link, credential-like name, invalid or duplicate path, no `index.html`, empty directory, over 10,000 files, or an invalid share card, all before any request; or a file that changed or became unreadable during the upload, after create (with `error.details.artifact`). |
 | 4 | Authentication or authorization. Includes HTTP 401 or 403, missing account approval and unusable installation credentials. |
 | 5 | Rejected by the server: 400, 413, 415, 422 and other 4xx not listed here. |
 | 6 | Rate limited or over quota: HTTP 429. `error.details.retry_after_seconds` carries `Retry-After`. |

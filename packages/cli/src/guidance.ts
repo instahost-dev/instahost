@@ -48,6 +48,8 @@ const RULE_BY_SENTENCE: ReadonlyMap<string, RecognisedFix> = new Map(
 
 const PASS_API_KEY = "pass an API key with `--api-key` or `INSTAHOST_API_KEY`";
 const CONTENT_TYPE_FIELD = "files[0].content_type";
+/** The create field of a share card. A service without share cards refuses it as an unknown field. */
+const CARD_FIELD = "card";
 const TTL_UNITS = [["d", 86_400], ["h", 3600], ["m", 60]] as const;
 const UTC_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
@@ -141,7 +143,11 @@ export function cliFix(apiFix: unknown, phase: Phase, details: Readonly<Record<s
       }
       return;
     case "invalid_request":
-      return create && details?.field === CONTENT_TYPE_FIELD ? "Correct `--content-type` to a lowercase media type such as `text/plain`, or leave the option out." : UPDATE_FIX;
+      if (create && details?.field === CONTENT_TYPE_FIELD) return "Correct `--content-type` to a lowercase media type such as `text/plain`, or leave the option out.";
+      // The CLI checks a card with the API's own rules before sending it, so a refusal of the whole
+      // `card` field means the service does not accept the field at all.
+      if (create && details?.field === CARD_FIELD) return "Publish without `--card-image`, `--card-title` and the other card options, because this InstaHost service does not support share cards yet.";
+      return UPDATE_FIX;
     case "invalid_json":
     case "unsupported_media_type":
     case "method_not_allowed":

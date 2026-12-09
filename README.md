@@ -70,6 +70,7 @@ Never share credentials or private data: the CLI refuses common credential file 
 
 - `packages/cli/`: the CLI. TypeScript compiled with `tsc`, with no runtime dependencies.
 - `packages/cli/src/vendor/paths.ts`: the path and sensitive-file rules, a verbatim copy of the rules the InstaHost API enforces. Changes to it start in the service, not here.
+- `packages/cli/src/vendor/cards.ts`: the share card rules, a verbatim copy in the same way.
 - `skills/instahost/`: the agent skill.
 
 ## Development

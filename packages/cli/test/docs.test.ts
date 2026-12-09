@@ -221,6 +221,32 @@ describe("documented results", () => {
     }
   });
 
+  it("show exactly the fields of a real share card preview and publish", async () => {
+    const fake = await startFake({ cards: true });
+    const { dir, cleanup } = await tempDir();
+    try {
+      const png = Buffer.from("89504e470d0a1a0a0000000d4948445200000280000001e00806000000000000", "hex");
+      await writeTree(dir, { "index.html": "hello", "poster.png": png });
+      const args = ["publish", dir, "--card-image", "poster.png", "--card-title", "A cube, in motion", "--json", "--api-url", fake.apiUrl];
+      const preview = await run([...args, "--dry-run"]);
+      const published = await run(args);
+      assert.equal(preview.code, 0, preview.stdout);
+      assert.equal(published.code, 0, published.stdout);
+      const readme = read("packages/cli/README.md");
+      const at = readme.indexOf("\n## Share cards\n");
+      assert.ok(at >= 0, "heading ## Share cards missing");
+      const [shownPreview, shownPublish, ...rest] = blocks(readme.slice(at, readme.indexOf("\n## ", at + 1))).filter((b) => b.lang === "json").map((b) => JSON.parse(b.body) as Record<string, any>);
+      assert.ok(shownPreview && shownPublish && rest.length === 0, "expected two JSON examples under ## Share cards");
+      const keys = (o: object) => Object.keys(o);
+      assert.deepEqual(keys(shownPreview), keys(preview.json), "card preview example");
+      assert.deepEqual(keys(shownPreview.card), keys(preview.json.card), "card preview example: card");
+      assert.deepEqual(keys(shownPublish), keys(published.json), "card publish example");
+    } finally {
+      await cleanup();
+      await fake.stop();
+    }
+  });
+
   it("show exactly the fields of a real API failure in the README and skill", async () => {
     const fake = await startFake();
     const { dir, cleanup } = await tempDir();

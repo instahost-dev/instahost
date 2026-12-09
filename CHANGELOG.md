@@ -2,6 +2,12 @@
 
 Changes to `@instahost/cli` and its agent skill.
 
+## 0.6.0
+
+- Added share cards to `publish`. `--card-image <path> --card-title <text>` asks the service for a page at `<site URL>share` whose link previews show the poster and title, and which X can play in the card. `--card-description`, `--card-alt`, `--card-player` and `--card-size` are optional. Without `--card-size`, the CLI advertises the poster's pixel size, read from its PNG, JPEG, WebP or GIF header.
+- The CLI checks a card with the service's own rules before uploading anything, and `publish --dry-run` shows the card it would request. JSON output adds `card_url` next to `url`, and human output adds a `Card` line. Publishes without card options send exactly the same request as before.
+- A service without share cards refuses a card with `invalid_request`. The CLI's advice is to publish without the card options.
+
 ## 0.5.0
 
 - Added `link` and `whoami`. Approve a named CLI installation once in the console to attach its future uploads to an account.

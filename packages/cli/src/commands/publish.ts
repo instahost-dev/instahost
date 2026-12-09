@@ -1,8 +1,10 @@
 // instahost publish <dir>. Like share,
 // it refuses a directory whose real path crosses a sensitive directory (publishing ~/.ssh or a .git
-// folder whole); the walk then applies the exclusions to the paths inside it.
+// folder whole); the walk then applies the exclusions to the paths inside it. A share card
+// (--card-*) is resolved and checked against the walked files before any request.
 import { realpath, stat } from "node:fs/promises";
 import { sep } from "node:path";
+import { type Card, type CardOptions, prepareCard } from "../card.ts";
 import { inputError } from "../errors.ts";
 import { sensitiveRule } from "../vendor/paths.ts";
 import type { PublishPreviewDocument, PublishedDocument, Warning } from "../output.ts";
@@ -15,6 +17,8 @@ import type { CommandContext } from "./context.ts";
 interface SiteOptions {
   dir: string;
   includeDotfiles: boolean;
+  /** From the --card-* options; null without them. */
+  card: CardOptions | null;
 }
 
 export interface PublishOptions extends SiteOptions {
@@ -42,8 +46,18 @@ async function prepareSite(options: SiteOptions) {
   if (!walked.files.some((f) => f.path === "index.html")) {
     throw inputError("missing_index", `${display} has no index.html at its root; a site needs one.`, { path: display });
   }
+  const card = options.card ? await prepareCard(options.card, display, walked) : null;
   const skipped = walked.skipped.map((entry) => ({ ...entry, path: redactUploadAndClaimTokens(entry.path) }));
-  return { ...walked, skipped, rootAbsolute: await findRootAbsoluteReferences(walked.files) };
+  return { ...walked, skipped, card, rootAbsolute: await findRootAbsoluteReferences(walked.files) };
+}
+
+/** The card as a preview shows it: its paths masked like the file list's. */
+function previewCard(card: Card): Card {
+  return {
+    ...card,
+    image: redactUploadAndClaimTokens(card.image),
+    ...(card.player === undefined ? {} : { player: redactUploadAndClaimTokens(card.player) }),
+  };
 }
 
 function siteWarnings(rootAbsolute: RootAbsoluteReference[], pathname?: string): Warning[] {
@@ -65,6 +79,7 @@ export async function previewPublish(options: SiteOptions): Promise<PublishPrevi
     files: walked.files.map(({ path, size }) => ({ path: redactUploadAndClaimTokens(path), size })),
     file_count: walked.files.length,
     total_bytes: walked.totalBytes,
+    ...(walked.card ? { card: previewCard(walked.card) } : {}),
     skipped: walked.skipped,
     warnings: siteWarnings(walked.rootAbsolute),
   };
@@ -78,6 +93,7 @@ export async function publish(ctx: CommandContext, options: PublishOptions): Pro
     access: options.access,
     ...lifetimeFields(options.lifetime),
     files: walked.files.map((f) => ({ path: f.path, size: f.size, md5: f.md5 })),
+    ...(walked.card ? { card: walked.card } : {}),
   }, auth);
   const artifact = await afterCreate(created, auth, () =>
     uploadAndComplete({
@@ -91,12 +107,15 @@ export async function publish(ctx: CommandContext, options: PublishOptions): Pro
     }),
   );
 
+  // Servers with share cards report the card page on create and complete; complete's answer wins.
+  const cardUrl = [artifact.card_url, created.artifact.card_url].find((u): u is string => typeof u === "string" && u.length > 0);
   return {
     ok: true,
     id: artifact.id,
     type: "site",
     access: artifact.access,
     url: artifact.url,
+    ...(cardUrl === undefined ? {} : { card_url: cardUrl }),
     expires_at: artifact.expires_at,
     ...(auth.installation ? {} : { delete_token: created.delete_token }),
     access_token: null,

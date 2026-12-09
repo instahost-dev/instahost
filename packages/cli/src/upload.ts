@@ -19,6 +19,7 @@ import { randomUUID } from "node:crypto";
 import { openAsBlob } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { type ApiAuth, type ApiClient, BACKOFF_SECONDS, RETRIES } from "./api-client.ts";
+import type { Card } from "./card.ts";
 import { isLoopbackHost } from "./config.ts";
 import { CliError, EXIT, inputError } from "./errors.ts";
 import { describeUrl } from "./redact.ts";
@@ -51,6 +52,8 @@ export interface AuthorizedArtifact {
   access: "public" | "unlisted" | "private";
   status: string;
   url: string;
+  /** The share card page, `<url>share`, when the artifact has a card (servers with share cards). */
+  card_url?: string;
   created_at: string;
   expires_at: string | null;
   published_at: string | null;
@@ -177,6 +180,8 @@ interface CreateBody {
   ttl_seconds?: number;
   persistent?: true;
   files: { path: string; size: number; md5: string; content_type?: string }[];
+  /** Only when the command made a card: without one, the body has no `card` key at all. */
+  card?: Card;
 }
 
 interface GatewayLimits {

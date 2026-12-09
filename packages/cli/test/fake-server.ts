@@ -4,6 +4,7 @@
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from "node:crypto";
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { type Card, validateCard } from "../src/vendor/cards.ts";
 
 export interface RecordedRequest {
   server: "api" | "s3";
@@ -35,6 +36,8 @@ export interface FakeArtifact {
   completeCalls: number;
   expiresAt: string | null;
   gateway: { credential: string; until: number } | null;
+  /** The canonical card stored at create (servers with share cards). */
+  card?: Card;
 }
 
 /**
@@ -57,6 +60,11 @@ export interface FakeOptions {
   accountKeys?: string[];
   /** Older servers omit the anonymous claim link. */
   claimLinks?: boolean;
+  /**
+   * Accept share cards, checked with the API's rules, and report `card_url`. Without it the fake is
+   * an older server, which refuses `card` as an unknown field (invalid_request, field "card").
+   */
+  cards?: boolean;
   gateway?: {
     force?: boolean;
     ttlSeconds?: number;
@@ -200,6 +208,7 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
     status: a.status,
     url: a.grantId && a.type === "file" ? `${fake.apiUrl}/${a.id}/${encodeURIComponent(a.files[0]?.path ?? "")}`
       : a.type === "file" ? `http://files.localhost:9/${a.id}/${encodeURIComponent(a.files[0]?.path ?? "")}` : `http://sites.localhost:9/${a.id}/`,
+    ...(a.card ? { card_url: `http://sites.localhost:9/${a.id}/share` } : {}),
     created_at: "2026-11-21T00:00:00Z",
     expires_at: a.expiresAt,
     published_at: a.status === "published" ? "2026-11-21T00:00:01Z" : null,
@@ -295,7 +304,17 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
       const replayKey = key ? JSON.stringify([signature?.grant ?? auth, key, manifest]) : null;
       const replay = replayKey ? creates.get(replayKey) : undefined;
       if (replay) return send(res, 201, replay, { "idempotent-replayed": "true" });
-      const input = JSON.parse(manifest) as { type: "file" | "site"; access?: string; ttl_seconds?: number; persistent?: boolean; files: FakeFile[]; upload_protocol?: string };
+      const input = JSON.parse(manifest) as { type: "file" | "site"; access?: string; ttl_seconds?: number; persistent?: boolean; files: FakeFile[]; upload_protocol?: string; card?: unknown };
+      let card: Card | undefined;
+      if (input.card !== undefined) {
+        const refuse = (message: string, field: string) => send(res, 400, apiError("invalid_request", message, { field },
+          "Fix or remove the field named in `details.field`; the route's schema is in /openapi.json."));
+        if (!options.cards) return refuse("Unknown field card.", "card");
+        if (input.type !== "site") return refuse("Only sites can have a card.", "card");
+        const check = validateCard(input.card, input.files);
+        if (!check.ok) return refuse(check.message, check.field);
+        card = check.card;
+      }
       if (input.persistent && !operatorKey) {
         return send(res, 403, apiError("persistent_requires_api_key", "Persistent artifacts need an API key.", undefined,
           "Send an API key as `Authorization: Bearer ihk_…`, or drop `persistent` and set `ttl_seconds`."));
@@ -325,6 +344,7 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
         completeCalls: 0,
         expiresAt: input.persistent ? null : "2026-11-22T00:00:00Z",
         gateway,
+        ...(card ? { card } : {}),
       };
       fake.artifacts.set(a.id, a);
       const completeUrl = `${origin()}/v1/artifacts/${a.id}/complete`;
