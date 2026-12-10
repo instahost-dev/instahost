@@ -1,9 +1,8 @@
 // A verbatim copy of the path rules the InstaHost API enforces on the server. Do not edit it
 // here: changes start in the service, whose tests fail when this copy differs from its source.
 
-// Share card rules shared by the InstaHost API and the CLI (docs/SHARE-CARDS-DESIGN.md section 3):
-// the optional `card` object of a site create, which the sites Worker turns into the page at
-// `<site URL>share`.
+// Share card rules shared by the InstaHost API and the CLI: the optional `card` object of a site
+// create, which the sites Worker turns into the page at `<site URL>share`.
 //
 // This file must stay self-contained and runtime-neutral (no imports, no Node or Workers APIs).
 // The CLI ships a verbatim copy, with a header naming where it came from, and the service's tests
