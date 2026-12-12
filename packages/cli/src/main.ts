@@ -3,6 +3,7 @@
 // API errors and unexpected exceptions alike.
 import { parseArgs } from "node:util";
 import { ApiClient } from "./api-client.ts";
+import { CARD_OPTIONS, parseCardOptions } from "./card.ts";
 import { VERSION, resolveApiKey, resolveApiUrl, resolveDeleteToken } from "./config.ts";
 import { CliError, EXIT, usageError } from "./errors.ts";
 import type { CredentialSource } from "./guidance.ts";
@@ -21,6 +22,8 @@ export const HELP = `instahost ${VERSION}: instant hosting and sharing for AI ag
 Usage:
   instahost share <file>    [--ttl 24h] [--access unlisted|public|private] [--name <filename>] [--content-type <type>] [--require-account]
   instahost publish <dir>   [--ttl 24h] [--access unlisted|public] [--include-dotfiles] [--concurrency 6] [--dry-run] [--require-account]
+                            [--card-image <path> --card-title <text> [--card-description <text>] [--card-alt <text>]
+                             [--card-player <path>] [--card-size <W>x<H>]]
   instahost delete <id|url> [--token <ihd_...>]
   instahost link            [--label <name>]
   instahost whoami
@@ -40,14 +43,22 @@ whoami reports which upload credential the CLI is using. Explicit API keys take 
 publish skips dotfiles (except .well-known), credentials (.env*, keys, .git, ...) and OS metadata,
 and lists them under "skipped". Sites must use relative URLs (Vite: base: "./").
 publish --dry-run lists what would be published or skipped without contacting InstaHost.
+publish --card-image <path> --card-title <text> also asks for a share card: a page at <site URL>share
+whose link previews show the poster and title, and which X can play in the card. Post card_url.
+--card-description <text> adds a description, --card-alt <text> the poster's alt text.
+--card-player <path> is the HTML page the card plays (default: the site root).
+--card-size <W>x<H> is the player size in pixels (default: the poster's size, read from its header).
+Card paths name published files, relative to <dir> or to the current directory. The card is checked
+with the service's rules before anything is uploaded; --dry-run shows it.
 delete uses the first available credential in this order: --token, --api-key, INSTAHOST_DELETE_TOKEN,
 INSTAHOST_API_KEY, then this installation's active approval. Use the creating approval for linked uploads.
 On a failure, error.fix in the JSON output says what to do next.
 
 Exit codes: 0 ok, 1 internal error, 2 usage, 3 local input (missing file, no index.html, invalid or
-sensitive name), 4 authentication or authorization (401, 403), 5 rejected by the server (400, 413,
-415, 422 and other 4xx), 6 rate limited or over quota (429), 7 network or server failure, 8
-publication failed (upload mismatch, incomplete upload, upload window closed), 9 not found (404).
+sensitive name, invalid share card), 4 authentication or authorization (401, 403), 5 rejected by the
+server (400, 413, 415, 422 and other 4xx), 6 rate limited or over quota (429), 7 network or server
+failure, 8 publication failed (upload mismatch, incomplete upload, upload window closed), 9 not
+found (404).
 
 Run it with npx (Node.js 20 or later), or install it once with npm i -g @instahost/cli:
   npx -y @instahost/cli share ./screenshot.png --json
@@ -73,6 +84,12 @@ export const OPTIONS = {
   token: { type: "string" },
   label: { type: "string" },
   "require-account": { type: "boolean" },
+  "card-image": { type: "string" },
+  "card-title": { type: "string" },
+  "card-description": { type: "string" },
+  "card-alt": { type: "string" },
+  "card-player": { type: "string" },
+  "card-size": { type: "string" },
 } as const;
 
 /**
@@ -87,7 +104,7 @@ export const GLOBAL = ["json", "api-url", "api-key", "verbose", "help", "version
 /** Options per command, on top of GLOBAL. */
 export const PER_COMMAND: Record<string, string[]> = {
   share: ["ttl", "access", "name", "content-type", "require-account"],
-  publish: ["ttl", "access", "include-dotfiles", "concurrency", "dry-run", "require-account"],
+  publish: ["ttl", "access", "include-dotfiles", "concurrency", "dry-run", "require-account", ...CARD_OPTIONS],
   delete: ["token"],
   link: ["label"],
   whoami: [],
@@ -153,7 +170,9 @@ async function run(argv: string[], deps: Required<Pick<MainDeps, "env">> & MainD
   const allowed = Object.hasOwn(PER_COMMAND, command) ? PER_COMMAND[command] : undefined;
   if (!allowed) throw usageError(`Unknown command ${JSON.stringify(command)}. Use share, publish, delete, link or whoami.`);
   for (const key of Object.keys(values)) {
-    if (!GLOBAL.includes(key) && !allowed.includes(key)) throw usageError(`--${key} does not apply to ${command}.`);
+    if (GLOBAL.includes(key) || allowed.includes(key)) continue;
+    if ((CARD_OPTIONS as readonly string[]).includes(key)) throw usageError(`--${key} does not apply to ${command}: share cards are for sites, made with publish.`);
+    throw usageError(`--${key} does not apply to ${command}.`);
   }
   if (command === "link" || command === "whoami") {
     if (positionals.length) throw usageError(`${command} takes no positional arguments.`);
@@ -208,6 +227,7 @@ async function run(argv: string[], deps: Required<Pick<MainDeps, "env">> & MainD
       access: choice("access", values.access, ["unlisted", "public"] as const, "unlisted"),
       includeDotfiles: values["include-dotfiles"] ?? false,
       concurrency,
+      card: parseCardOptions(values),
     };
     // A dry run has passed the same option and API key checks as a publish; it stops before any request.
     return values["dry-run"] ? previewPublish(options) : publish(ctx, options);

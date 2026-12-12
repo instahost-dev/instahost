@@ -2,6 +2,7 @@
 // --json: exactly one JSON document on stdout, on success and on failure; nothing on stderr unless
 // --verbose. Human mode: the result on stdout; skipped files, warnings, errors and progress (only
 // when stderr is a TTY) on stderr. No colour is used, so NO_COLOR needs no handling.
+import type { Card } from "./card.ts";
 import type { CliError } from "./errors.ts";
 import { redact, redactCredentials, redactUploadAndClaimTokens } from "./redact.ts";
 import type { Skipped } from "./walk.ts";
@@ -18,6 +19,8 @@ export interface PublishedDocument {
   type: "file" | "site";
   access: string;
   url: string;
+  /** The share card page, when the site has a card. */
+  card_url?: string;
   expires_at: string | null;
   delete_token?: string;
   access_token: string | null;
@@ -43,6 +46,8 @@ export interface PublishPreviewDocument {
   files: { path: string; size: number }[];
   file_count: number;
   total_bytes: number;
+  /** The share card the publish would request, in the canonical form it would send. */
+  card?: Card;
   skipped: Skipped[];
   warnings: Warning[];
 }
@@ -164,11 +169,20 @@ export function printHuman(streams: Streams, doc: ResultDocument): void {
   if ("dry_run" in doc) {
     const lines = [`Dry run: would publish ${doc.file_count} file(s) (${doc.total_bytes} bytes). Nothing uploaded.`];
     for (const file of doc.files) lines.push(`  ${t(file.path)}  (${file.size} bytes)`);
+    if (doc.card) {
+      const c = doc.card;
+      lines.push("Card (would be requested):", `  title        ${t(c.title)}`);
+      if (c.description !== undefined) lines.push(`  description  ${t(c.description)}`);
+      lines.push(`  image        ${t(c.image)}`);
+      if (c.image_alt !== undefined) lines.push(`  image_alt    ${t(c.image_alt)}`);
+      lines.push(`  player       ${c.player === undefined ? "the site root" : t(c.player)}`, `  size         ${c.width}x${c.height}`);
+    }
     streams.stdout(`${lines.join("\n")}\n`);
     return;
   }
   if ("skipped" in doc) {
     const lines = [`URL      ${t(doc.url)}`];
+    if (doc.card_url) lines.push(`Card     ${t(doc.card_url)}`);
     if (doc.access_url) lines.push(`Access (private)  ${t(doc.access_url)}`);
     if (doc.claim_url) lines.push(`Claim (private)  ${t(doc.claim_url)}`);
     const token = doc.delete_token === undefined ? "" : ` --token ${t(doc.delete_token)}`;

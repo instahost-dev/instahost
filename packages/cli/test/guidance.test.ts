@@ -15,7 +15,9 @@ const dir = await fileTempDir();
 const share = ["share", join(dir, "a.txt")];
 const publish = ["publish", join(dir, "site")];
 const remove = ["delete", "a".repeat(26), "--token", `ihd_${"D".repeat(43)}`];
-await writeTree(dir, { "a.txt": "hello", "site/index.html": "<p>hello</p>" });
+const PNG_HEADER = Buffer.from("89504e470d0a1a0a0000000d4948445200000280000001e00806000000000000", "hex");
+const publishCard = ["publish", join(dir, "card-site"), "--card-image", "poster.png", "--card-title", "A cube"];
+await writeTree(dir, { "a.txt": "hello", "site/index.html": "<p>hello</p>", "card-site/index.html": "<p>cube</p>", "card-site/poster.png": PNG_HEADER });
 
 const API_KEY = `ihk_${"a".repeat(12)}_${"K".repeat(43)}`;
 const DELETE_TOKEN = `ihd_${"T".repeat(43)}`;
@@ -125,6 +127,12 @@ const ROWS: Row[] = [
     row: "13", rule: "invalid_request", command: "share", args: [...share, "--content-type", "Text/Plain"], status: 400, code: "invalid_request", details: { field: "files[0].content_type" }, exit: 5,
     fix: "Correct `--content-type` to a lowercase media type such as `text/plain`, or leave the option out.",
   },
+  {
+    row: "16", rule: "invalid_request", command: "publish", args: publishCard, status: 400, code: "invalid_request", details: { field: "card" }, exit: 5,
+    fix: "Publish without `--card-image`, `--card-title` and the other card options, because this InstaHost service does not support share cards yet.",
+  },
+  { row: "14 (invalid_request, card on complete)", rule: "invalid_request", command: "publish", at: "complete", args: publishCard, status: 400, code: "invalid_request", details: { field: "card" }, exit: 5, fix: UPDATE_FIX },
+  { row: "14 (invalid_request, a card field)", rule: "invalid_request", command: "publish", args: publishCard, status: 400, code: "invalid_request", details: { field: "card.title" }, exit: 5, fix: UPDATE_FIX },
   { row: "14 (invalid_request)", rule: "invalid_request", command: "share", args: share, status: 400, code: "invalid_request", details: { field: "files[0].md5" }, exit: 5, fix: UPDATE_FIX },
   { row: "14 (invalid_request, another content_type)", rule: "invalid_request", command: "share", args: [...share, "--content-type", "Text/Plain"], status: 400, code: "invalid_request", details: { field: "files[1].content_type" }, exit: 5, fix: UPDATE_FIX },
   { row: "14 (invalid_request, no field)", rule: "invalid_request", command: "publish", args: publish, status: 400, code: "invalid_request", exit: 5, fix: UPDATE_FIX },
@@ -156,7 +164,7 @@ async function attempt(row: Omit<Row, "fix">, apiFix: unknown, details: Record<s
   }
   let apiUrl = "";
   const refuse: Hook = () => ({ status: row.status, body: { error: { ...error, docs: `${apiUrl}/docs/api/#error-${row.code}` } } });
-  const fake = await startFake({ hooks: { complete: refuse }, apiKeys: [API_KEY] });
+  const fake = await startFake({ hooks: { complete: refuse }, apiKeys: [API_KEY], cards: true });
   apiUrl = fake.apiUrl;
   try {
     const json = await run([...row.args, "--json", "--api-url", apiUrl], { env: row.env });
@@ -303,8 +311,9 @@ describe("the API's fix in CLI terms", () => {
     const seen = new Set<RecognisedFix>();
     const commandOptions = (command: Command) => [...GLOBAL, ...(PER_COMMAND[command] ?? [])];
     // A create-phase rewrite can reach share and publish, except the --content-type one: only share
-    // declares a content type. A publish-phase one is reached after either creates; delete's only there.
-    const reach = (row: Row): Command[] => row.command === "delete" ? ["delete"] : row.row === "13" ? ["share"] : ["share", "publish"];
+    // declares a content type, and the card one: only publish sends a card. A publish-phase one is
+    // reached after either creates; delete's only there.
+    const reach = (row: Row): Command[] => row.command === "delete" ? ["delete"] : row.row === "13" ? ["share"] : row.row === "16" ? ["publish"] : ["share", "publish"];
     for (const row of ROWS) {
       seen.add(row.rule);
       const { fix } = row;

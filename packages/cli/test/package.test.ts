@@ -32,11 +32,12 @@ describe("package manifest", () => {
     assert.deepEqual(manifest.bin, { instahost: "./bin/instahost.mjs" });
     for (const field of ["dependencies", "optionalDependencies", "peerDependencies", "bundleDependencies", "bundledDependencies"]) assert.equal(manifest[field], undefined, field);
   });
-  it("ships only the bin, the compiled CLI, the vendored path rules, the Node check, README and LICENSE", () => {
-    assert.deepEqual(manifest.files, ["bin", "dist", "src/vendor/paths.ts", "src/node-check.mjs", "README.md", "LICENSE"]);
+  it("ships only the bin, the compiled CLI, the vendored path and card rules, the Node check, README and LICENSE", () => {
+    assert.deepEqual(manifest.files, ["bin", "dist", "src/vendor/paths.ts", "src/vendor/cards.ts", "src/node-check.mjs", "README.md", "LICENSE"]);
     assert.deepEqual(manifest.exports, {
       ".": "./dist/index.js",
       "./paths": "./dist/vendor/paths.js",
+      "./cards": "./dist/vendor/cards.js",
       "./node-check": "./src/node-check.mjs",
       "./package.json": "./package.json",
     });
@@ -59,9 +60,13 @@ describe("export surface (for InstaHost's own tests; not a supported SDK)", () =
     assert.equal(typeof root.main, "function");
     assert.equal((root.redact as (s: string) => string)(`ihd_${"x".repeat(43)}`), "ihd_***");
   });
-  it("exports the compiled path rules, the Node check and the manifest", async () => {
+  it("exports the compiled path and card rules, the Node check and the manifest", async () => {
     const paths = await load("@instahost/cli/paths");
     assert.deepEqual((paths.validatePath as (p: string) => unknown)("a/../b"), { ok: false, reason: "dot_segment" });
+    const cards = await load("@instahost/cli/cards");
+    const files = [{ path: "index.html", size: 1 }, { path: "poster.png", size: 1 }];
+    assert.deepEqual((cards.validateCard as (card: unknown, f: typeof files) => unknown)({ title: "Cafe\u0301", image: "poster.png", width: 640, height: 480 }, files),
+      { ok: true, card: { title: "Caf\u00e9", image: "poster.png", width: 640, height: 480 } });
     const check = await load("@instahost/cli/node-check");
     assert.deepEqual(check.MIN_NODE, [20, 0]);
     // Read through require.resolve: import attributes for JSON differ between Node 20.0 and later.

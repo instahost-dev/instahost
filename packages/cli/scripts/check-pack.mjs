@@ -23,6 +23,7 @@ const expected = new Set([
   "package/bin/instahost.mjs",
   "package/src/node-check.mjs",
   "package/src/vendor/paths.ts",
+  "package/src/vendor/cards.ts",
   ...listJs(new URL("dist/", root)).map((p) => `package/dist/${p}`),
 ]);
 const entries = execFileSync("tar", ["-tzf", resolve(tarball)], { encoding: "utf8" }).split("\n").filter((e) => e && !e.endsWith("/"));
@@ -35,8 +36,10 @@ if (packed.name !== manifest.name || packed.version !== manifest.version) proble
 if (/"(?:workspace|catalog):/.test(JSON.stringify(packed))) problems.push("the packed manifest still has a workspace: or catalog: specifier");
 if (packed.private !== undefined) problems.push("the packed manifest has a private field");
 for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) if (packed[field] !== undefined) problems.push(`the packed manifest has ${field}`);
-const vendored = execFileSync("tar", ["-xzOf", resolve(tarball), "package/src/vendor/paths.ts"], { encoding: "utf8" });
-if (vendored !== readFileSync(new URL("src/vendor/paths.ts", root), "utf8")) problems.push("package/src/vendor/paths.ts differs from src/vendor/paths.ts");
+for (const name of ["paths.ts", "cards.ts"]) {
+  const vendored = execFileSync("tar", ["-xzOf", resolve(tarball), `package/src/vendor/${name}`], { encoding: "utf8" });
+  if (vendored !== readFileSync(new URL(`src/vendor/${name}`, root), "utf8")) problems.push(`package/src/vendor/${name} differs from src/vendor/${name}`);
+}
 
 if (problems.length) {
   for (const p of problems) console.error(`check-pack: ${p}`);
