@@ -2,6 +2,10 @@
 
 Changes to `@instahost/cli` and its agent skill.
 
+## Unreleased
+
+- The agent skill adds a share card recipe for CLI 0.6.0 and later. It covers making the poster, checking the player, publishing with `--card-image` and `--card-title`, checking the card as X fetches it and giving the user `card_url`. It presents cards as a live preview of a site and keeps to X's card rules.
+
 ## 0.6.0
 
 - Added share cards to `publish`. `--card-image <path> --card-title <text>` asks the service for a page at `<site URL>share` whose link previews show the poster and title, and which X can play in the card. `--card-description`, `--card-alt`, `--card-player` and `--card-size` are optional. Without `--card-size`, the CLI advertises the poster's pixel size, read from its PNG, JPEG, WebP or GIF header.

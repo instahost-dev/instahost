@@ -1,6 +1,6 @@
 ---
 name: instahost
-description: Share a local file or publish a built static site with the InstaHost CLI (npx -y @instahost/cli). Use when the user asks for an HTTPS link to a file or site, wants to link a CLI installation for future account uploads, or asks to remove an InstaHost link.
+description: Share a local file or publish a built static site with the InstaHost CLI (npx -y @instahost/cli). Use when the user asks for an HTTPS link to a file or site, wants a site link that previews with a poster or plays a live demo in an X post, wants to link a CLI installation for future account uploads, or asks to remove an InstaHost link.
 ---
 
 # InstaHost
@@ -13,6 +13,7 @@ The npm package named `instahost` (without the `@instahost/` scope) is unrelated
 
 - The user wants a link to a file they have or you produced: a report, screenshot, PDF, JSON, audio or video.
 - The user wants a built static site online: a directory with `index.html` at its root.
+- The user wants a site's link to show a poster and title in link previews, or to play a live demo of the site inside an X post (a share card).
 - The user wants to remove a link you created earlier.
 
 Do not use it for secrets or private data unless the user explicitly asks for that file to be shared (see Cautions).
@@ -38,6 +39,24 @@ Check that every path in `files` is meant to be reachable by anyone who has the 
 ```sh
 npx -y @instahost/cli publish ./dist --json
 ```
+
+## Add a share card
+
+Share cards need CLI 0.6.0 or later. If the CLI rejects `--card-image` as an unknown option, run `npx -y @instahost/cli@latest` instead. A card is a page at `<site URL>share` that gives link previews a poster, title and description, and lets X play the site from a post. Use one when the user wants the link to preview with a poster or to play on X, for example a live demo of something you built. Present the card as a preview of the site, not as a way to distribute an app or game. Follow [X's card rules](https://docs.x.com/developer-terms/policy): no third-party sponsored content without X's approval, and no monetary incentives, including virtual currency, in or from the card.
+
+1. Make the poster: the CLI does not capture it. Screenshot the rendered page, for example with a headless browser, and save it in the published directory as a PNG, JPEG, WebP or GIF file of at most 5 MiB. For X, keep it under 5,000,000 bytes and at least 68,600 pixels in total (for example 1200×630), with the player's aspect ratio.
+2. Check the player. The card plays the site root, or the page named by `--card-player <path>`. That page should fill its frame, work both on its own and inside a frame on another site, and give anything that moves or makes sound a visible pause control. Add `--card-size <W>x<H>` when the player's size differs from the poster's pixel size.
+3. Preview, check `card` in the result, then publish with the same options. The card stops working when the site expires (after 24 hours without `--ttl`), so choose a lifetime for how long the post should play:
+
+```sh
+npx -y @instahost/cli publish ./dist --card-image poster.png --card-title "Orbit demo" --card-description "A live WebGL scene. Press play to watch it turn." --card-alt "A blue cube on a dark background" --dry-run --json
+npx -y @instahost/cli publish ./dist --card-image poster.png --card-title "Orbit demo" --card-description "A live WebGL scene. Press play to watch it turn." --card-alt "A blue cube on a dark background" --json
+```
+
+4. Check the card page: `curl -s -A "Twitterbot/1.0" "<card_url>"` should return the page with `<meta name="twitter:card" content="player"` and the poster's absolute URL.
+5. Give the user `card_url`, not `url`, and the expiry. The card has the site's lifetime, access and delete token, and is deleted with the site.
+
+`--card-title` takes 1 to 70 characters, `--card-description` 1 to 200 and `--card-alt` 1 to 420, on one line. Cards work on public and unlisted sites. A site with a card cannot hold a file at `share` or under `share/`. X can cache a card for about a week, so publish a corrected card as a new site. On desktop X the card shows the poster and plays in the post after a click. In the iPhone X app the poster appears once the post is opened, and tapping play opens it in X's popup; the timeline may show only the link. Other clients are untested.
 
 ## Upload to the publisher's account
 
