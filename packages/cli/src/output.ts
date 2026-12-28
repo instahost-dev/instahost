@@ -4,7 +4,8 @@
 // when stderr is a TTY) on stderr. No colour is used, so NO_COLOR needs no handling.
 import type { Card } from "./card.ts";
 import type { CliError } from "./errors.ts";
-import { redact, redactCredentials, redactUploadAndClaimTokens } from "./redact.ts";
+import { redact, redactContentUrl, redactCredentials, redactUploadAndClaimTokens } from "./redact.ts";
+import type { Receipt } from "./receipt.ts";
 import type { Skipped } from "./walk.ts";
 
 export interface Warning {
@@ -64,7 +65,12 @@ export type WhoamiDocument = { ok: true } & (
   | { kind: "account_key" | "operator_key" | "anonymous" | "unlinked"; grant_id?: never }
 );
 
-export type ResultDocument = PublishedDocument | DeletedDocument | PublishPreviewDocument | LinkDocument | WhoamiDocument;
+export interface ReceiptLinksDocument {
+  ok: true;
+  links: { access_url?: string; claim_url?: string; approval_url?: string; comparison_code?: string };
+}
+
+export type ResultDocument = ReceiptLinksDocument | PublishedDocument | DeletedDocument | PublishPreviewDocument | LinkDocument | WhoamiDocument;
 
 export interface ErrorDocument {
   ok: false;
@@ -92,21 +98,24 @@ export function redactValue(value: unknown): unknown {
  * The --json failure document. An artifact created before the failure keeps its usable delete
  * token and access URL for recovery.
  */
-export function errorDocument(err: CliError): ErrorDocument {
+export function errorDocument(err: CliError, receipt?: Receipt): ErrorDocument {
   let details = err.details && Object.keys(err.details).length ? (redactValue(err.details) as Record<string, unknown>) : undefined;
   if (err.artifact) {
     const a = err.artifact;
     details = { ...details, artifact: {
-      id: redactUploadAndClaimTokens(a.id),
+      id: receipt ? redact(a.id) : redactUploadAndClaimTokens(a.id),
       url: redact(a.url),
-      ...(a.delete_token !== undefined ? { delete_token: redactUploadAndClaimTokens(a.delete_token) } : {}),
-      ...(a.access_url !== undefined ? { access_url: a.access_url === null ? null : redactUploadAndClaimTokens(a.access_url) } : {}),
+      ...(!receipt && a.delete_token !== undefined ? { delete_token: redactUploadAndClaimTokens(a.delete_token) } : {}),
+      ...(!receipt && a.access_url !== undefined ? { access_url: a.access_url === null ? null : redactUploadAndClaimTokens(a.access_url) } : {}),
     } };
   }
-  const artifactFix = err.artifact?.delete_token === undefined ? LINKED_ARTIFACT_FIX : ARTIFACT_FIX;
+  const artifactFix = receipt
+    ? "The artifact may exist. Use its id and --receipt with the path in private_file to delete it."
+    : err.artifact?.delete_token === undefined ? LINKED_ARTIFACT_FIX : ARTIFACT_FIX;
   const fix = redactCredentials(err.fix) + (err.artifact ? ` ${artifactFix}` : "");
   return {
     ok: false,
+    ...receipt,
     error: {
       code: redactCredentials(err.code),
       message: redact(err.message),
@@ -143,11 +152,34 @@ const SKIP_LABEL: Record<Skipped["reason"], string> = {
   special: "not a regular file",
 };
 
+/** Select public fields explicitly so a future credential field cannot leak into this view. */
+export function publicResult(doc: ResultDocument, receipt: Receipt): unknown {
+  if ("approval_url" in doc) return { ok: true, expires_at: doc.expires_at, ...receipt };
+  if (!("access" in doc)) throw new Error("Expected an upload or approval.");
+  const { ok, id, type, access, url, card_url, expires_at, file_count, total_bytes, skipped, warnings } = doc;
+  const summary = { ok, id, type, access, card_url, expires_at, file_count, total_bytes, skipped, warnings };
+  return { ...redactValue(summary) as object, url: redactContentUrl(url), ...receipt };
+}
+
 // Human output escapes control characters: file names and server strings are untrusted and could
 // otherwise carry terminal escape sequences (clipboard writes, hidden or rewritten lines).
-export function printHuman(streams: Streams, doc: ResultDocument): void {
-  const t = terminalSafe;
+export function printHuman(streams: Streams, doc: ResultDocument, receipt?: Receipt): void {
+  const t = receipt ? (text: string) => terminalSafe(redact(text)) : terminalSafe;
+  if (receipt) streams.stdout(`Private receipt  ${terminalSafe(receipt.private_file)} (contains ${receipt.private_fields.join(", ")})\n`);
+  if ("links" in doc) {
+    const links = doc.links;
+    const lines = [];
+    if (links.access_url) lines.push(`Access (private)  ${t(links.access_url)}`);
+    if (links.claim_url) lines.push(`Claim (private)   ${t(links.claim_url)}`);
+    if (links.approval_url) lines.push(`Approve (private)  ${t(links.approval_url)}`, `Comparison code   ${t(links.comparison_code!)}`);
+    streams.stdout(lines.length ? lines.join("\n") + "\n" : "No private links in this receipt.\n");
+    return;
+  }
   if ("approval_url" in doc) {
+    if (receipt) {
+      streams.stdout(`Open the approval link in the receipt and compare the code before ${t(doc.expires_at)}.\n`);
+      return;
+    }
     streams.stdout(`Approve (private)  ${t(doc.approval_url)}\nComparison code   ${t(doc.comparison_code)}\nExpires           ${t(doc.expires_at)}\nOpen the approval link in the InstaHost Console and confirm that the code matches.\n`);
     return;
   }
@@ -181,11 +213,11 @@ export function printHuman(streams: Streams, doc: ResultDocument): void {
     return;
   }
   if ("skipped" in doc) {
-    const lines = [`URL      ${t(doc.url)}`];
+    const lines = [`URL      ${terminalSafe(receipt ? redactContentUrl(doc.url) : doc.url)}`];
     if (doc.card_url) lines.push(`Card     ${t(doc.card_url)}`);
-    if (doc.access_url) lines.push(`Access (private)  ${t(doc.access_url)}`);
-    if (doc.claim_url) lines.push(`Claim (private)  ${t(doc.claim_url)}`);
-    const token = doc.delete_token === undefined ? "" : ` --token ${t(doc.delete_token)}`;
+    if (!receipt && doc.access_url) lines.push(`Access (private)  ${t(doc.access_url)}`);
+    if (!receipt && doc.claim_url) lines.push(`Claim (private)  ${t(doc.claim_url)}`);
+    const token = doc.delete_token === undefined ? "" : receipt ? " --receipt <path above>" : ` --token ${t(doc.delete_token)}`;
     lines.push(`Expires  ${t(doc.expires_at ?? "never")}`, `Delete   ${DELETE_COMMAND} ${t(doc.id)}${token}`);
     streams.stdout(`${lines.join("\n")}\n`);
     return;
@@ -193,7 +225,7 @@ export function printHuman(streams: Streams, doc: ResultDocument): void {
   streams.stdout(`${doc.status === "blocked" ? "Blocked (taken down by the operator)" : "Deleted"}  ${t(doc.id)}\n`);
 }
 
-export function printHumanError(streams: Streams, err: CliError): void {
+export function printHumanError(streams: Streams, err: CliError, receipt?: Receipt): void {
   const t = (text: string) => terminalSafe(redact(text));
   const lines = [`instahost: ${t(err.message)}`];
   const details = err.details ?? {};
@@ -207,7 +239,9 @@ export function printHumanError(streams: Streams, err: CliError): void {
   if (err.docs) lines.push(`  docs: ${terminalSafe(redactCredentials(err.docs))}`);
   if (err.artifact) {
     const a = err.artifact;
-    if (a.delete_token === undefined) {
+    if (receipt) {
+      lines.push(`Private receipt  ${terminalSafe(receipt.private_file)}`, `The artifact may exist. To delete it, run ${DELETE_COMMAND} ${t(a.id)} --receipt <path above>.`);
+    } else if (a.delete_token === undefined) {
       lines.push(`instahost: the artifact may exist (${t(a.url)}). From the creating installation, run ${DELETE_COMMAND} ${t(a.id)}. If the approval is inactive, use the InstaHost Console.`);
     } else {
       lines.push(`instahost: the artifact may exist (${t(a.url)}); delete it with: ${DELETE_COMMAND} ${t(a.id)} --token ${terminalSafe(redactUploadAndClaimTokens(a.delete_token))}`);

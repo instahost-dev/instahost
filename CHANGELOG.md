@@ -4,6 +4,8 @@ Changes to `@instahost/cli` and its agent skill.
 
 ## Unreleased
 
+- Added `--private-file` to `share`, `publish` and `link`. Private values go into a new owner-only receipt, including recovery details after a failed upload. Use `delete <id> --receipt <path>` to remove an upload without copying its delete token. Existing invocations keep their output.
+- Added `show-links --receipt <path>` to retrieve access, claim and approval links or a comparison code from a successful receipt without displaying the delete token. Use it only in a private conversation or terminal.
 - The agent skill adds a share card recipe for CLI 0.6.0 and later. It covers making the poster, checking the player, publishing with `--card-image` and `--card-title`, checking the card as X fetches it and giving the user `card_url`. It presents cards as a live preview of a site and keeps to X's card rules.
 
 ## 0.6.0

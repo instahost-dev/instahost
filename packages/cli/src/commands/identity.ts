@@ -58,7 +58,7 @@ export async function deleteAuth(client: ApiClient, token: string | null, env: N
   throw CliError.local("delete_credential_required", "Deleting an artifact requires a management credential.", EXIT.usage);
 }
 
-function isApprovalUrl(value: unknown, apiOrigin: string): value is string {
+export function isApprovalUrl(value: unknown, apiOrigin: string): value is string {
   if (typeof value !== "string") return false;
   try {
     const url = new URL(value);

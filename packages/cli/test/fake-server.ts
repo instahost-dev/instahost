@@ -262,7 +262,7 @@ export async function startFake(options: FakeOptions = {}): Promise<Fake> {
       if (signature?.grant !== "-") return send(res, 401, apiError("invalid_installation_signature", "An installation signature is required."));
       if (run(hooks.link, "link")) return;
       const { label } = JSON.parse(body.toString("utf8")) as { label: string };
-      const challenge = randomBytes(32).toString("base64url");
+      const challenge = "ihl_" + randomBytes(32).toString("base64url");
       const expiresAt = Date.now() + 600_000;
       fake.links.set(challenge, { publicKey: signature.publicKey, label, expiresAt });
       return send(res, 200, { approval_url: `${fake.apiUrl}/link/#${challenge}`, comparison_code: "ABCDEFG2", expires_at: new Date(expiresAt).toISOString() });

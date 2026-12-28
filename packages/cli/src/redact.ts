@@ -18,9 +18,19 @@ export function redactUploadAndClaimTokens(text: string): string {
 
 /** Masks credentials without swallowing placeholders in guidance such as `Bearer <token>`. */
 export function redactCredentials(text: string): string {
-  return redactUploadAndClaimTokens(text)
+  return redactParameters(redactUploadAndClaimTokens(text)
     .replace(TOKEN, (_m, kind: string) => `ih${kind}_***`)
-    .replace(LINK_TOKEN, "ihl_***")
+    .replace(LINK_TOKEN, "ihl_***"));
+}
+
+/** A content URL must stay usable for names like ihd_report.pdf. Mask full credentials in its path. */
+export function redactContentUrl(url: string): string {
+  return redactParameters(url.replace(/ih([dakuc])_[\w-]{43,}/g, "ih$1_***").replace(/ihl_[\w.-]{43,}/g, "ihl_***"))
+    .replace(BEARER, "$1***");
+}
+
+function redactParameters(text: string): string {
+  return text
     .replace(SIGNED_PARAM, "$1=***")
     .replace(TOKEN_PARAM, "$1***")
     .replace(INSTALLATION_AUTH, "***")

@@ -8,6 +8,8 @@ Requires Node.js 20 or later. The package has no runtime dependencies.
 
 ## Quick start
 
+These examples print private values. For agent sessions or logs, use [private receipts](#private-receipts).
+
 ```sh
 echo 'Hello from InstaHost' > hello.txt
 mkdir -p hello-site && echo 'Hello from InstaHost' > hello-site/index.html
@@ -25,11 +27,12 @@ instahost publish ./dist --json
 ## Commands
 
 ```text
-instahost share <file>    [--ttl 24h] [--access unlisted|public|private] [--name <filename>] [--content-type <type>] [--require-account]
-instahost publish <dir>   [--ttl 24h] [--access unlisted|public] [--include-dotfiles] [--concurrency 6] [--dry-run] [--require-account] [--card-image <path> --card-title <text> [--card-description <text>] [--card-alt <text>] [--card-player <path>] [--card-size <W>x<H>]]
-instahost delete <id|url> [--token <ihd_...>]
-instahost link            [--label <name>]
+instahost share <file>    [--ttl 24h] [--access unlisted|public|private] [--name <filename>] [--content-type <type>] [--require-account] [--private-file]
+instahost publish <dir>   [--ttl 24h] [--access unlisted|public] [--include-dotfiles] [--concurrency 6] [--dry-run] [--require-account] [--private-file] [--card-image <path> --card-title <text> [--card-description <text>] [--card-alt <text>] [--card-player <path>] [--card-size <W>x<H>]]
+instahost delete <id|url> [--token <ihd_...>] [--receipt <path>]
+instahost link            [--label <name>] [--private-file]
 instahost whoami
+instahost show-links      --receipt <path>
 ```
 
 ```sh
@@ -64,10 +67,42 @@ A site is a directory with `index.html` at its root. Its pages must use relative
 | `--card-alt <text>` | publish | The poster's alt text, 1 to 420 characters. |
 | `--card-player <path>` | publish | The published HTML page the card plays. Defaults to the site root. |
 | `--card-size <W>x<H>` | publish | The player size the card advertises, each side 1 to 4096 pixels. Defaults to the poster's pixel size. |
+| `--private-file` | share, publish, link | Save private values in an owner-only JSON receipt and print the file location. |
+| `--receipt <path>` | delete, show-links | Read the private receipt for deletion or for a private link handoff. |
 | `--token <ihd_...>` | delete | The artifact's delete token. |
 | `--label <name>` | link | The installation name shown in the console. Defaults to the hostname. |
 
-An option given to a command it does not belong to is a usage error. `delete` takes an artifact id or any of its URLs. It uses the first available credential in this order: `--token`, `--api-key`, `INSTAHOST_DELETE_TOKEN`, `INSTAHOST_API_KEY`, then the installation's active approval. Use the environment to keep a token out of the process list.
+An option given to a command it does not belong to is a usage error. `delete` takes an artifact id or any of its URLs. Without `--receipt`, it uses the first available credential in this order: `--token`, `--api-key`, `INSTAHOST_DELETE_TOKEN`, `INSTAHOST_API_KEY`, then the installation's active approval. Use the environment to keep a token out of the process list.
+
+## Private receipts
+
+```sh
+npx -y @instahost/cli share ./report.pdf --access private --private-file --json
+```
+
+With `--private-file`, the CLI saves the full result when it has private values. It prints `private_file` (the absolute path) and `private_fields` (the names of the values in the receipt). The printed JSON omits the delete token, access token, private access URL, claim URL, approval URL and comparison code. The same values stay out of human output. A private file needs the full `access_url` to open. Anyone with an ordinary public or unlisted `url` can still open it.
+
+The receipt holds the usual JSON result plus `receipt_origin`, which identifies the service that issued it. A failure after creation can also produce a receipt. Use the ID in `error.details.artifact.id` in that case. A preview, an already linked installation or a result without private values leaves no receipt. Without `--private-file`, output is unchanged.
+
+In a private terminal or confirmed one-to-one conversation with the publisher, retrieve the links from a successful receipt without printing the delete token.
+
+```sh
+npx -y @instahost/cli show-links --receipt "<private_file>" --json
+```
+
+This command reads the receipt locally. The `links` object contains the available `access_url`, `claim_url`, or `approval_url` and `comparison_code`. It can be empty. A private access URL contains the credential needed to open the file. Only the publisher should receive a claim or approval link. The CLI cannot determine who sees its output. In shared, logged, CI or uncertain sessions, give the receipt location and skip this command. It does not check whether a link is still active.
+
+To remove an upload when `private_fields` includes `delete_token`, substitute the ID and the exact receipt path in this command.
+
+```sh
+npx -y @instahost/cli delete <id> --receipt "<private_file>" --json
+```
+
+The CLI checks the service, artifact ID and file permissions before sending the delete request. For deletion, the receipt takes precedence over environment credentials and cannot be combined with `--token` or `--api-key`. A linked installation uses its approval to delete without `--receipt`.
+
+The CLI creates a fresh `receipt-*.key` file (mode `0600`) in `$XDG_CONFIG_HOME/instahost` or `~/.config/instahost` (mode `0700`). Use a private POSIX filesystem outside your project. The CLI stops before requesting an upload or approval if it cannot create a private file. Other processes under your user account can read it. If a write fails later, check the operation before retrying. It may already have succeeded.
+
+Keep the file until you have finished with the upload or approval. It may be your only copy of the delete token. Save it securely before a cloud workspace closes or a CI job ends. Deleting an upload leaves the receipt on disk. Remove the receipt yourself when you no longer need it.
 
 ## Link an installation
 
@@ -77,7 +112,7 @@ npx -y @instahost/cli whoami --json
 npx -y @instahost/cli share ./report.pdf --access private --require-account --json
 ```
 
-`link` returns `approval_url`, `comparison_code`, and `expires_at` when approval is needed. It saves a new installation key after receiving a valid approval link. Open the full URL privately, sign in, and confirm that the installation name and eight-character code match. The link expires after ten minutes. If the installation already has an active approval, `link --json` returns `ok: true`, `kind: "installation"`, and `grant_id`. Run `link` again if the approval link expired or the installation was revoked.
+Without `--private-file`, `link` returns `approval_url`, `comparison_code`, and `expires_at` when approval is needed. It saves a new installation key after receiving a valid approval link. Open the full URL privately, sign in, and confirm that the installation name and eight-character code match. The link expires after ten minutes. If the installation already has an active approval, `link --json` returns `ok: true`, `kind: "installation"`, and `grant_id`. Run `link` again if the approval link expired or the installation was revoked.
 
 `whoami --json` returns `ok` and a `kind` of `anonymous`, `unlinked`, `installation`, `account_key`, or `operator_key`. An approved installation also returns `grant_id`. Once approved, `share` and `publish` use the installation for future uploads. An explicit API key takes precedence. An installation without active approval stops the upload and tells you how to recover.
 
@@ -158,6 +193,8 @@ A service without share cards refuses the request with `invalid_request` and `er
 
 ## Output
 
+The examples below show the default output. With [private receipts](#private-receipts), the CLI puts private values in the receipt and prints its path, including for recovery after a failed upload.
+
 Without `--json`, stdout shows the content URL, any share card link, any private access or claim link, the expiry and the delete command. Skipped files, warnings and errors go to stderr. An anonymous `share` or `publish` with `--json` can return the following document.
 
 ```json
@@ -187,7 +224,7 @@ npx -y @instahost/cli delete <id or URL> --json
 
 `error.fix` says what to do next. When the CLI recognises the API's advice, it rewrites it in CLI terms. It names the CLI's own options and environment variables and states values such as the longest `--ttl` or a quota reset time. For a request the API could not read, it says to try the latest CLI. Most other API advice is passed through as the API wrote it and can name HTTP fields. Values it refers to, such as paths, appear in `error.details` when available. API errors can also include an `error.docs` link to the relevant entry. Human output shows the fix and docs link when available. [API error reference](https://instahost.dev/docs/api/#errors)
 
-When a failure happens after the artifact was created, `error.details.artifact` identifies it. For a linked upload it holds `{id, url}`. Run `delete` with the id from the installation and approval that created it, or use the console if that approval is inactive. For other uploads the details also include `delete_token` and `access_url`. Use the delete token for cleanup and keep the recovery output private.
+When a failure happens after the artifact was created, `error.details.artifact` identifies it. For a linked upload it holds `{id, url}`. Run `delete` with the id from the installation and approval that created it, or use the console if that approval is inactive. For other uploads, `--private-file` saves the recovery fields in the receipt. Use `delete <id> --receipt "<private_file>"` for cleanup. Without this option the details include `delete_token` and `access_url`. Keep that recovery output private.
 
 ## Exit codes
 
@@ -196,7 +233,7 @@ When a failure happens after the artifact was created, `error.details.artifact` 
 | 0 | Success. |
 | 1 | Internal error in the CLI (`internal_error`, `cli_load_failed`). |
 | 2 | Usage: unknown command or option, bad value, missing credential, unsupported Node.js version. |
-| 3 | Local input refused: missing file, not a file or directory, symbolic link, credential-like name, invalid or duplicate path, no `index.html`, empty directory, over 10,000 files, or an invalid share card, all before any request; or a file that changed or became unreadable during the upload, after create (with `error.details.artifact`). |
+| 3 | Local input or storage error. Before any request, the CLI can refuse a missing or unsupported file, a symbolic link, a credential-like name, an invalid or duplicate path, a directory without `index.html`, an empty directory, over 10,000 files, an invalid share card or an unusable receipt. After creation, a file can change or become unreadable (see `error.details.artifact`), or saving the receipt can fail. |
 | 4 | Authentication or authorization. Includes HTTP 401 or 403, missing account approval and unusable installation credentials. |
 | 5 | Rejected by the server: 400, 413, 415, 422 and other 4xx not listed here. |
 | 6 | Rate limited or over quota: HTTP 429. `error.details.retry_after_seconds` carries `Retry-After`. |
