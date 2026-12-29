@@ -7,12 +7,13 @@ import { CARD_OPTIONS, parseCardOptions } from "./card.ts";
 import { VERSION, resolveApiKey, resolveApiUrl, resolveDeleteToken } from "./config.ts";
 import { CliError, EXIT, usageError } from "./errors.ts";
 import type { CredentialSource } from "./guidance.ts";
-import { type ResultDocument, type Streams, errorDocument, printHuman, printHumanError, printJson } from "./output.ts";
+import { type ResultDocument, type Streams, errorDocument, printHuman, printHumanError, printJson, publicResult } from "./output.ts";
+import { type Receipt, receiptLinks, receiptToken, withPrivateFile } from "./receipt.ts";
 import { redact } from "./redact.ts";
 import { type Lifetime, parseTtl } from "./ttl.ts";
 import { DEFAULT_CONCURRENCY } from "./upload.ts";
 import type { CommandContext } from "./commands/context.ts";
-import { deleteArtifact } from "./commands/delete.ts";
+import { deleteArtifact, parseArtifactRef } from "./commands/delete.ts";
 import { linkInstallation, uploadAuth, whoami } from "./commands/identity.ts";
 import { previewPublish, publish } from "./commands/publish.ts";
 import { share } from "./commands/share.ts";
@@ -20,13 +21,14 @@ import { share } from "./commands/share.ts";
 export const HELP = `instahost ${VERSION}: instant hosting and sharing for AI agents.
 
 Usage:
-  instahost share <file>    [--ttl 24h] [--access unlisted|public|private] [--name <filename>] [--content-type <type>] [--require-account]
-  instahost publish <dir>   [--ttl 24h] [--access unlisted|public] [--include-dotfiles] [--concurrency 6] [--dry-run] [--require-account]
+  instahost share <file>    [--ttl 24h] [--access unlisted|public|private] [--name <filename>] [--content-type <type>] [--require-account] [--private-file]
+  instahost publish <dir>   [--ttl 24h] [--access unlisted|public] [--include-dotfiles] [--concurrency 6] [--dry-run] [--require-account] [--private-file]
                             [--card-image <path> --card-title <text> [--card-description <text>] [--card-alt <text>]
                              [--card-player <path>] [--card-size <W>x<H>]]
-  instahost delete <id|url> [--token <ihd_...>]
-  instahost link            [--label <name>]
+  instahost delete <id|url> [--token <ihd_...>] [--receipt <path>]
+  instahost link            [--label <name>] [--private-file]
   instahost whoami
+  instahost show-links      --receipt <path>
 
 Options for every command:
   --json               print exactly one JSON document on stdout (success or failure)
@@ -37,7 +39,12 @@ Options for every command:
 --ttl takes a number with s, m, h or d (30m, 24h, 7d), plain seconds, or "never" (requires an operator key and enabled persistence).
 Account keys from https://console.instahost.dev allow lifetimes up to 90 days.
 Anonymous artifacts live 24 hours by default and at most 7 days.
-link prints a private approval URL and comparison code, or reports an already linked installation.
+--private-file saves results with private values in a new owner-only file instead of printing
+those values. It requires POSIX permissions. Keep the receipt safe, especially in a temporary workspace.
+delete <id> --receipt <path> reads the delete token from that receipt. Use it without --token or --api-key.
+show-links --receipt <path> reads a successful receipt locally and prints its private links
+and any comparison code. Use it only in a private channel. Anyone with an access link can open the file.
+Without --private-file, link prints a private approval URL and comparison code, or reports an already linked installation.
 whoami reports which upload credential the CLI is using. Explicit API keys take precedence.
 --require-account requires an approved installation or an account API key before uploading.
 publish skips dotfiles (except .well-known), credentials (.env*, keys, .git, ...) and OS metadata,
@@ -50,7 +57,7 @@ whose link previews show the poster and title, and which X can play in the card.
 --card-size <W>x<H> is the player size in pixels (default: the poster's size, read from its header).
 Card paths name published files, relative to <dir> or to the current directory. The card is checked
 with the service's rules before anything is uploaded; --dry-run shows it.
-delete uses the first available credential in this order: --token, --api-key, INSTAHOST_DELETE_TOKEN,
+Without --receipt, delete uses the first available credential in this order: --token, --api-key, INSTAHOST_DELETE_TOKEN,
 INSTAHOST_API_KEY, then this installation's active approval. Use the creating approval for linked uploads.
 On a failure, error.fix in the JSON output says what to do next.
 
@@ -82,6 +89,8 @@ export const OPTIONS = {
   concurrency: { type: "string" },
   "dry-run": { type: "boolean" },
   token: { type: "string" },
+  receipt: { type: "string" },
+  "private-file": { type: "boolean" },
   label: { type: "string" },
   "require-account": { type: "boolean" },
   "card-image": { type: "string" },
@@ -103,11 +112,12 @@ export const UNDOCUMENTED_OPTIONS: readonly string[] = ["api-url"];
 export const GLOBAL = ["json", "api-url", "api-key", "verbose", "help", "version"];
 /** Options per command, on top of GLOBAL. */
 export const PER_COMMAND: Record<string, string[]> = {
-  share: ["ttl", "access", "name", "content-type", "require-account"],
-  publish: ["ttl", "access", "include-dotfiles", "concurrency", "dry-run", "require-account", ...CARD_OPTIONS],
-  delete: ["token"],
-  link: ["label"],
+  share: ["ttl", "access", "name", "content-type", "require-account", "private-file"],
+  publish: ["ttl", "access", "include-dotfiles", "concurrency", "dry-run", "require-account", "private-file", ...CARD_OPTIONS],
+  delete: ["token", "receipt"],
+  link: ["label", "private-file"],
   whoami: [],
+  "show-links": ["receipt"],
 };
 
 type Values = { [K in keyof typeof OPTIONS]?: (typeof OPTIONS)[K]["type"] extends "boolean" ? boolean : string };
@@ -154,7 +164,11 @@ function keyCredential(values: Values, env: NodeJS.ProcessEnv): { credential: st
   return { credential, source: credential === null ? null : values["api-key"] !== undefined ? "--api-key" : "INSTAHOST_API_KEY" };
 }
 
-function deleteCredential(values: Values, env: NodeJS.ProcessEnv): ReturnType<typeof keyCredential> {
+async function deleteCredential(values: Values, env: NodeJS.ProcessEnv, apiUrl: string, ref: string): Promise<ReturnType<typeof keyCredential>> {
+  if (values.receipt !== undefined) {
+    if (values.token !== undefined || values["api-key"] !== undefined) throw usageError("Use --receipt without --token or --api-key.");
+    return { credential: await receiptToken(values.receipt, apiUrl, parseArtifactRef(ref)), source: "--receipt" };
+  }
   const flagToken = resolveDeleteToken(values.token, {});
   if (flagToken !== null) return { credential: flagToken, source: "--token" };
   if (values["api-key"] !== undefined) return keyCredential(values, env);
@@ -163,18 +177,20 @@ function deleteCredential(values: Values, env: NodeJS.ProcessEnv): ReturnType<ty
   return keyCredential(values, env);
 }
 
-async function run(argv: string[], deps: Required<Pick<MainDeps, "env">> & MainDeps, streams: Streams, json: boolean): Promise<ResultDocument | "help" | "version"> {
+type RunResult = { result: ResultDocument | CliError | "help" | "version"; receipt?: Receipt };
+
+async function run(argv: string[], deps: MainDeps & { env: NodeJS.ProcessEnv }, streams: Streams, json: boolean): Promise<RunResult> {
   const { command, positionals, values } = parse(argv);
-  if (values.version) return "version";
-  if (values.help || command === undefined || command === "help") return "help";
+  if (values.version) return { result: "version" };
+  if (values.help || command === undefined || command === "help") return { result: "help" };
   const allowed = Object.hasOwn(PER_COMMAND, command) ? PER_COMMAND[command] : undefined;
-  if (!allowed) throw usageError(`Unknown command ${JSON.stringify(command)}. Use share, publish, delete, link or whoami.`);
+  if (!allowed) throw usageError(`Unknown command ${JSON.stringify(command)}. Use share, publish, delete, link, whoami or show-links.`);
   for (const key of Object.keys(values)) {
     if (GLOBAL.includes(key) || allowed.includes(key)) continue;
     if ((CARD_OPTIONS as readonly string[]).includes(key)) throw usageError(`--${key} does not apply to ${command}: share cards are for sites, made with publish.`);
     throw usageError(`--${key} does not apply to ${command}.`);
   }
-  if (command === "link" || command === "whoami") {
+  if (command === "link" || command === "whoami" || command === "show-links") {
     if (positionals.length) throw usageError(`${command} takes no positional arguments.`);
   } else if (positionals.length !== 1) {
     throw usageError(`${command} takes exactly one ${command === "share" ? "file" : command === "publish" ? "directory" : "artifact id"}.`);
@@ -182,8 +198,23 @@ async function run(argv: string[], deps: Required<Pick<MainDeps, "env">> & MainD
   const target = positionals[0] as string;
 
   const apiUrl = resolveApiUrl(values["api-url"], deps.env);
+  if (command === "show-links") {
+    if (!values.receipt) throw usageError("Pass --receipt with the private_file path.");
+    return { result: await receiptLinks(values.receipt, apiUrl) };
+  }
+  const execute = () => executeCommand(command, target, values, apiUrl, deps, streams, json);
+  if (values["private-file"] && !values["dry-run"]) {
+    return withPrivateFile(apiUrl, deps.env, execute, command === "publish" ? target : undefined);
+  }
+  return { result: await execute() };
+}
+
+async function executeCommand(
+  command: string, target: string, values: Values, apiUrl: string,
+  deps: MainDeps & { env: NodeJS.ProcessEnv }, streams: Streams, json: boolean,
+): Promise<ResultDocument> {
   const credential = command === "link" ? { credential: null, source: null }
-    : command === "delete" ? deleteCredential(values, deps.env) : keyCredential(values, deps.env);
+    : command === "delete" ? await deleteCredential(values, deps.env, apiUrl, target) : keyCredential(values, deps.env);
   const client = new ApiClient({
     apiUrl,
     credentialSource: credential.source,
@@ -259,20 +290,21 @@ export async function main(argv: string[], deps: MainDeps = {}): Promise<number>
   if (!deps.streams) installCrashHandlers(argv, streams);
   const json = argv.includes("--json");
   const env = deps.env ?? process.env;
-  const fail = (err: unknown): number => {
+  const fail = (err: unknown, receipt?: Receipt): number => {
     if (progress.open) {
       streams.stderr("\n");
       progress.open = false;
     }
     const cliError =
       err instanceof CliError ? err : CliError.local("internal_error", `Unexpected error: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`, EXIT.internal);
-    if (json) printJson(streams, errorDocument(cliError));
-    else printHumanError(streams, cliError);
+    if (json) printJson(streams, errorDocument(cliError, receipt));
+    else printHumanError(streams, cliError, receipt);
     if (argv.includes("--verbose") && !(err instanceof CliError) && err instanceof Error && err.stack) streams.stderr(`${redact(err.stack)}\n`);
     return cliError.exitCode;
   };
   try {
-    const result = await run(argv, { ...deps, env }, streams, json);
+    const { result, receipt } = await run(argv, { ...deps, env }, streams, json);
+    if (result instanceof CliError) return fail(result, receipt);
     if (result === "help") {
       if (json) printJson(streams, { ok: true, help: HELP });
       else streams.stdout(HELP);
@@ -283,8 +315,8 @@ export async function main(argv: string[], deps: MainDeps = {}): Promise<number>
       else streams.stdout(`${VERSION}\n`);
       return EXIT.ok;
     }
-    if (json) printJson(streams, result);
-    else printHuman(streams, result);
+    if (json) printJson(streams, receipt ? publicResult(result, receipt) : result);
+    else printHuman(streams, result, receipt);
     return EXIT.ok;
   } catch (err) {
     return fail(err);

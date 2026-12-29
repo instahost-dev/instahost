@@ -8,7 +8,7 @@ This repository holds the InstaHost command line, published on npm as [`@instaho
 
 ## Quick start
 
-Requires Node.js 20 or later.
+Requires Node.js 20 or later. These examples print private values. For agent sessions or logs, use [private receipts](#private-receipts).
 
 ```sh
 echo 'Hello from InstaHost' > hello.txt
@@ -34,6 +34,19 @@ instahost share report.pdf --json
 
 The [CLI reference](packages/cli/README.md) covers every command, option, output field and exit code.
 
+## Private receipts
+
+Add `--private-file` to `share`, `publish` or `link` to save private values in a new file only your user can read. The command still prints the ordinary content URL, expiry and upload ID. For a private file, use the access link in the receipt. Keep the receipt outside your project and save it before a temporary workspace closes.
+
+```sh
+npx -y @instahost/cli share report.pdf --private-file --json
+npx -y @instahost/cli delete <id> --receipt "<private_file>" --json
+```
+
+Use the `id` and `private_file` path from the first result when you want to remove the upload. The CLI reads the delete token itself. An upload made through a linked installation uses that installation for deletion. See [storage and recovery](packages/cli/README.md#private-receipts).
+
+Use `show-links --receipt <path>` in a private terminal or a confirmed one-to-one conversation with the publisher to retrieve the links and any comparison code. Private links remain in chat history. In shared, logged or uncertain sessions, give only the receipt location for those values. Delete tokens stay in the receipt in either case.
+
 ## Upload to your account
 
 ```sh
@@ -54,7 +67,7 @@ npx skills add instahost-dev/instahost
 
 It asks which agents to install to. Without a terminal, for example when an agent runs it, name the agent instead: `npx skills add instahost-dev/instahost -a claude-code -y` (or `-a cursor`, `-a codex`, `-a '*'` for all).
 
-The skill is [`skills/instahost/SKILL.md`](skills/instahost/SKILL.md); on older Node.js, copy it into your agent's skills directory. Agents without skills can use the commands above directly, or read [instahost.dev/llms.txt](https://instahost.dev/llms.txt). Without Node.js, the [HTTP quick start](https://instahost.dev/docs/#quickstart-http) needs only bash, curl and jq.
+The skill is [`skills/instahost/SKILL.md`](skills/instahost/SKILL.md); on older Node.js, copy it into your agent's skills directory. Agents without skills can use the private receipt commands above, or read [instahost.dev/llms.txt](https://instahost.dev/llms.txt). Without Node.js, the [HTTP quick start](https://instahost.dev/docs/#quickstart-http) needs only bash, curl and jq.
 
 ## What gets shared
 

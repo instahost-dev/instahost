@@ -28,13 +28,17 @@ export function installationHeader(auth: InstallationAuth, method: string, url: 
   return `InstaHost ${publicKey}.${timestamp}.${nonce}.${grant}.${signature}`;
 }
 
-function storagePath(origin: string, env: NodeJS.ProcessEnv): string {
+export function configDirectory(env: NodeJS.ProcessEnv): string {
   const home = env.HOME && isAbsolute(env.HOME) ? env.HOME : homedir();
   const base = env.XDG_CONFIG_HOME && isAbsolute(env.XDG_CONFIG_HOME)
     ? env.XDG_CONFIG_HOME
     : join(home, ".config");
+  return join(resolve(base), "instahost");
+}
+
+function storagePath(origin: string, env: NodeJS.ProcessEnv): string {
   const scope = createHash("sha256").update(origin).digest("hex");
-  return join(resolve(base), "instahost", `installation-${scope}.key`);
+  return join(configDirectory(env), `installation-${scope}.key`);
 }
 
 function errorCode(err: unknown): string | undefined {
@@ -72,7 +76,7 @@ async function isPrivateGroup(uid: number, gid: number): Promise<boolean> {
 }
 
 /** Walk top-down and use the checked physical path when a trusted ancestor is a symlink. */
-async function checkDirectories(path: string, uid: number, create: boolean): Promise<string> {
+export async function checkDirectories(path: string, uid: number, create: boolean): Promise<string> {
   const gid = process.getgid?.();
   let privateGroup: Promise<boolean> | undefined;
   const unsafeParent = "Use a configuration path with parent directories owned by you or root and protected from writes by other users.";

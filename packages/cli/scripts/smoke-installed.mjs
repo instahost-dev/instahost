@@ -159,6 +159,24 @@ try {
     [...fake.objects.values()].some((b) => b.toString("utf8") === "create replay\n"), JSON.stringify(replay));
 
   await chmod(config, 0o700);
+  const capture = await exec(bin, ["share", "replay.txt", "--access", "private", "--private-file", ...testArgs], { cwd: project });
+  const receipt = single(capture.stdout);
+  const artifact = fake.artifacts.get(receipt?.id);
+  const privateValues = [artifact?.deleteToken, artifact?.claimToken, artifact?.accessToken];
+  check("installed share saves private values without printing them", capture.code === 0 && capture.stderr === "" &&
+    typeof receipt?.private_file === "string" && privateValues.every((value) => value && !capture.stdout.includes(value)));
+  const receiptArgs = ["--receipt", String(receipt?.private_file), ...testArgs];
+  const beforeShow = fake.requests.length;
+  const shown = await exec(bin, ["show-links", ...receiptArgs], { cwd: project });
+  const urls = single(shown.stdout)?.links;
+  check("installed show-links returns access and claim links offline without the delete token", shown.code === 0 &&
+    shown.stderr === "" && fake.requests.length === beforeShow && artifact !== undefined &&
+    urls?.access_url === `${receipt?.url}?token=${artifact.accessToken}` &&
+    urls?.claim_url?.endsWith(`#${artifact.claimToken}`) && !shown.stdout.includes(artifact.deleteToken));
+  const removed = await exec(bin, ["delete", String(receipt?.id), ...receiptArgs], { cwd: project });
+  check("installed delete reads the receipt", removed.code === 0 && removed.stderr === "" &&
+    single(removed.stdout)?.status === "deleted" && artifact?.status === "deleted" && !removed.stdout.includes(artifact.deleteToken));
+
   const links = await Promise.all(["Reporting A", "Reporting B"].map((label) =>
     exec(bin, ["link", "--label", label, ...testArgs], { cwd: project })));
   const approvals = links.map((link) => single(link.stdout));

@@ -9,7 +9,7 @@ import { type Phase, UPDATE_FIX } from "./errors.ts";
 import { parseTtl } from "./ttl.ts";
 
 /** Where the command's API key or delete token came from (main.ts applies the documented precedence). */
-export type CredentialSource = "--api-key" | "INSTAHOST_API_KEY" | "--token" | "INSTAHOST_DELETE_TOKEN";
+export type CredentialSource = "--api-key" | "INSTAHOST_API_KEY" | "--token" | "--receipt" | "INSTAHOST_DELETE_TOKEN";
 
 /** The credential a request sent, including installation signatures and tokens of unknown origin. */
 export type SentCredential = CredentialSource | "installation" | "unknown" | null;
@@ -138,6 +138,7 @@ export function cliFix(apiFix: unknown, phase: Phase, details: Readonly<Record<s
       if (credential === "installation") {
         return "Delete from the installation and approval that created this artifact, or delete it in the InstaHost Console.";
       }
+      if (credential === "--receipt") return "Check that the receipt belongs to this upload, or delete it from the owning account.";
       if (isKnownSource(credential)) {
         return `Pass this artifact's own delete token with \`--token\`, or the API key that created it with \`--api-key\`, because the credential in \`${credential}\` cannot manage it.`;
       }
