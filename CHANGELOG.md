@@ -2,7 +2,7 @@
 
 Changes to `@instahost/cli` and its agent skill.
 
-## Unreleased
+## 0.7.0
 
 - Added `--private-file` to `share`, `publish` and `link`. Private values go into a new owner-only receipt, including recovery details after a failed upload. Use `delete <id> --receipt <path>` to remove an upload without copying its delete token. Existing invocations keep their output.
 - Added `show-links --receipt <path>` to retrieve access, claim and approval links or a comparison code from a successful receipt without displaying the delete token. Use it only in a private conversation or terminal.
