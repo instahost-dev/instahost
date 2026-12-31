@@ -93,6 +93,14 @@ describe("commands in the README files and the skill", () => {
     assert.deepEqual([...protectedCommands].sort(), ["delete", "link", "publish", "share"]);
   });
 
+  it("requires a warning about losing the delete token for both audiences", () => {
+    const skill = read("skills/instahost/SKILL.md");
+    const common = skill.slice(skill.indexOf("## Hand over private links"), skill.indexOf("**Shared, logged, CI"));
+    assert.match(common, /`private_fields` includes `delete_token`[^.]*first reply/i);
+    assert.match(common, /only copy of the delete token/i);
+    assert.match(common, /save (?:it|the receipt) [^.]*before [^.]*workspace closes/i);
+  });
+
   it("limits show-links to the private handoff and gives shared sessions a receipt path", () => {
     const skill = read("skills/instahost/SKILL.md");
     const handoff = skill.slice(skill.indexOf("## Hand over private links"), skill.indexOf("## Share a file"));

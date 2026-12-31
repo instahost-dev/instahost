@@ -24,9 +24,13 @@ Use `--private-file --json` every time you share, publish or request approval. T
 
 Never read the whole receipt into the conversation, attach it, or print a delete token or standalone access token. Use the receipt path for deletion. Never upload again just to recover a link.
 
-The file may be the only copy of the delete token. Tell the user to save it before a cloud workspace closes. In CI, use a short lifetime or delete the upload before the job ends. A user can also open the complete `claim_url` privately before expiry, sign in and select **Claim artifact** in the same tab. Leave that step to them.
+In CI, use a short lifetime or delete the upload before the job ends. A user can also open the complete `claim_url` privately before expiry, sign in and select **Claim artifact** in the same tab. Leave that step to them.
 
 ## Hand over private links
+
+If `private_fields` includes `delete_token`, give this warning in your first reply, whether the session is private or shared.
+
+> This receipt may be the only copy of the delete token. Save it securely before the workspace closes.
 
 **Shared, logged, CI or uncertain session, or the user asks to keep links out of chat.** Give the user only the receipt path and a description of the private fields. Keep private links and codes out of replies, tool output and logs. Skip `show-links`. If the user cannot open the file, help them move to a confirmed private channel. A request for a private upload alone does not establish who can read the chat.
 
