@@ -2,6 +2,10 @@
 
 Changes to `@instahost/cli` and its agent skill.
 
+## Unreleased
+
+- The agent skill uses `show-links --receipt <path>` to give private links directly to the publisher in a confirmed one-to-one conversation. In shared, logged or uncertain sessions it gives the receipt path only. Delete tokens stay in the receipt.
+
 ## 0.7.0
 
 - Added `--private-file` to `share`, `publish` and `link`. Private values go into a new owner-only receipt, including recovery details after a failed upload. Use `delete <id> --receipt <path>` to remove an upload without copying its delete token. Existing invocations keep their output.

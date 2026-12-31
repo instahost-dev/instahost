@@ -45,7 +45,7 @@ npx -y @instahost/cli delete <id> --receipt "<private_file>" --json
 
 Use the `id` and `private_file` path from the first result when you want to remove the upload. The CLI reads the delete token itself. An upload made through a linked installation uses that installation for deletion. See [storage and recovery](packages/cli/README.md#private-receipts).
 
-Use `show-links --receipt <path>` in a private terminal or a confirmed one-to-one conversation with the publisher to retrieve the links and any comparison code. Private links remain in chat history. In shared, logged or uncertain sessions, give only the receipt location for those values. Delete tokens stay in the receipt in either case.
+In a confirmed private conversation with the publisher, the agent uses `show-links --receipt <path>` to give them access, claim or approval links directly. Private links remain in that chat history. In shared, logged or uncertain sessions the agent gives only the file location for those values. Delete tokens stay in the receipt in either case.
 
 ## Upload to your account
 
