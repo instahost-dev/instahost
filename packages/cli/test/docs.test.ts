@@ -75,6 +75,36 @@ function invocations(md: string): { line: string; command: string | undefined; f
 const ACCESS: Record<string, string[]> = { share: ["unlisted", "public", "private"], publish: ["unlisted", "public"] };
 
 describe("commands in the README files and the skill", () => {
+  it("protects every skill example for uploads, linking and deletion", () => {
+    const skill = read("skills/instahost/SKILL.md");
+    // invocations strips leading environment assignments before parsing the command.
+    for (const { body } of blocks(skill)) assert.doesNotMatch(body, /\bINSTAHOST_DELETE_TOKEN\b/);
+    const protectedCommands = new Set<string>();
+    for (const { command, flags, line } of invocations(skill)) {
+      const names = flags.map(([key]) => key);
+      if (command === "delete") {
+        assert.ok(!names.includes("token"), line);
+        if (names.includes("receipt")) protectedCommands.add(command);
+      } else if (command && ["share", "publish", "link"].includes(command) && !names.includes("dry-run")) {
+        assert.ok(names.includes("private-file") && names.includes("json"), line);
+        protectedCommands.add(command);
+      }
+    }
+    assert.deepEqual([...protectedCommands].sort(), ["delete", "link", "publish", "share"]);
+  });
+
+  it("limits show-links to the private handoff and gives shared sessions a receipt path", () => {
+    const skill = read("skills/instahost/SKILL.md");
+    const handoff = skill.slice(skill.indexOf("## Hand over private links"), skill.indexOf("## Share a file"));
+    assert.match(handoff, /Shared, logged, CI or uncertain session[^]*Skip `show-links`/);
+    const direct = handoff.slice(handoff.indexOf("**Confirmed private one-to-one chat with the publisher."));
+    const calls = invocations(skill).filter(c => c.command === "show-links");
+    assert.equal(calls.length, 1);
+    assert.deepEqual(invocations(direct), calls);
+    assert.deepEqual(calls[0]!.flags.map(([name]) => name), ["receipt", "json"]);
+    for (const field of ["access_url", "claim_url", "approval_url", "comparison_code"]) assert.ok(direct.includes("links." + field));
+  });
+
   for (const doc of DOCS) {
     it(`${doc} uses only real commands and flags`, () => {
       const found = invocations(read(doc));
