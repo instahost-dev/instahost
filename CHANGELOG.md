@@ -4,7 +4,7 @@ Changes to `@instahost/cli` and its agent skill.
 
 ## Unreleased
 
-- The agent skill uses `show-links --receipt <path>` to give private links directly to the publisher in a confirmed one-to-one conversation. In shared, logged or uncertain sessions it gives the receipt path only. Delete tokens stay in the receipt.
+- The agent skill uses `show-links --receipt <path>` to give private links directly to the publisher in a confirmed one-to-one conversation. In shared, logged or uncertain sessions it gives the receipt path only. Delete tokens stay in the receipt. When a delete token is issued, the skill tells agents to warn the publisher that the receipt may be its only copy.
 
 ## 0.7.0
 
